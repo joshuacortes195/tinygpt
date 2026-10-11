@@ -59,7 +59,6 @@ shared/fixtures/  tokenizer test cases checked by both Python and TypeScript
 LEARNING.md       notes on how each part works
 TRAINING.md       step by step guide for training and publishing a model
 PROGRESS.md       what is done and what is left
-PROJECT_BREAKDOWN.md  full write-up with the numbers, for my resume and portfolio
 ```
 
 ## Run it yourself
