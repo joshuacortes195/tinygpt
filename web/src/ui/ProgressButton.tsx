@@ -35,15 +35,17 @@ export function ProgressButton({ onRun, pending, children, workingLabel, doneLab
   const alive = useRef(true);
   // true from the tap until the button is back to idle, so a fast second tap can't start the job twice
   const busy = useRef(false);
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    // set again on mount, dev mode mounts twice and the first cleanup would leave it false
+    alive.current = true;
+    return () => {
       alive.current = false;
-    },
-    [],
-  );
+    };
+  }, []);
 
   // following the screen's own pending flag: rising starts the bar, falling finishes it
-  const [seenPending, setSeenPending] = useState(pending);
+  // starts from not pending, so a button that shows up already pending still fills
+  const [seenPending, setSeenPending] = useState<boolean | undefined>(false);
   if (pending !== seenPending) {
     setSeenPending(pending);
     if (pending) {

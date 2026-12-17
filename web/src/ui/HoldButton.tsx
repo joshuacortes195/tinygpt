@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode, type Ref } from "react";
 import { prefersReducedMotion } from "./interactions";
 
 // props for the hold to confirm pill
@@ -17,13 +17,15 @@ type HoldButtonProps = {
   disabled?: boolean;
   // classes for the outer wrapper, like flex-1 to fill a row
   wrapClassName?: string;
+  // lets a dialog put focus on the hold button when it opens
+  ref?: Ref<HTMLButtonElement>;
 };
 
 // letting go drains the fill this many times faster than it filled
 const DRAIN_SPEED = 1.6;
 
 // a pill you hold to confirm: it fills while held, drains when let go, and picks up again from wherever it is
-export function HoldButton({ onConfirm, children, label, holdMs = 1200, className = "", fillColor, disabled = false, wrapClassName = "" }: HoldButtonProps) {
+export function HoldButton({ onConfirm, children, label, holdMs = 1200, className = "", fillColor, disabled = false, wrapClassName = "", ref }: HoldButtonProps) {
   const btn = useRef<HTMLButtonElement>(null);
   const fill = useRef<HTMLSpanElement>(null);
   // how full the pill is, 0 to 1, kept in a ref so the frame loop doesn't re-render
@@ -60,8 +62,8 @@ export function HoldButton({ onConfirm, children, label, holdMs = 1200, classNam
 
   // one frame: fills while held, drains when not, stops at the ends
   function tick(now: number) {
-    // a frame time can land a hair before the start time, so never step backwards
-    const dt = Math.max(0, Math.min(64, now - last.current));
+    // a frame time can land a hair before the start time, so never step backwards. slow frames still count, a long gap like a hidden tab is capped
+    const dt = Math.max(0, Math.min(250, now - last.current));
     last.current = now;
     const step = dt / holdMs;
     // turned off mid hold: let go
@@ -155,7 +157,12 @@ export function HoldButton({ onConfirm, children, label, holdMs = 1200, classNam
   return (
     <span className={`relative inline-flex ${wrapClassName}`}>
       <button
-        ref={btn}
+        ref={(el) => {
+          btn.current = el;
+          // hands the same button to the caller's ref too
+          if (typeof ref === "function") ref(el);
+          else if (ref) ref.current = el;
+        }}
         type="button"
         aria-label={label}
         aria-describedby={hintId}

@@ -2,8 +2,9 @@ import { useLayoutEffect, useRef, type RefObject } from "react";
 import { animate, prefersReducedMotion } from "./interactions";
 
 // grows or shrinks an element smoothly whenever its content changes size, so it expands in place instead of snapping or being swapped out
-export function useSizeMorph<T extends HTMLElement>(ref: RefObject<T | null>, options: { width?: boolean; height?: boolean; duration?: number } = {}) {
-  const { width = true, height = true, duration = 360 } = options;
+export function useSizeMorph<T extends HTMLElement>(ref: RefObject<T | null>, options: { width?: boolean; height?: boolean; duration?: number; enter?: boolean } = {}) {
+  // enter grows the element in from nothing when it first shows up, so a new neighbour eases the rest of the row aside
+  const { width = true, height = true, duration = 360, enter = false } = options;
   // the size it had last time it was measured
   const last = useRef<{ w: number; h: number } | null>(null);
   // true while our own animation runs, so it doesn't measure itself mid move
@@ -22,6 +23,40 @@ export function useSizeMorph<T extends HTMLElement>(ref: RefObject<T | null>, op
     stop.current = null;
     if (!el || typeof ResizeObserver !== "function") return;
     last.current = { w: el.offsetWidth, h: el.offsetHeight };
+
+    // first showing: grow from zero on the axes we watch
+    if (enter && !prefersReducedMotion()) {
+      const from: Keyframe = {};
+      const to: Keyframe = {};
+      if (width) {
+        // padding and border go to zero too, or a padded button starts fat
+        const cs = getComputedStyle(el);
+        from.width = "0px";
+        to.width = `${last.current.w}px`;
+        from.paddingLeft = from.paddingRight = from.borderLeftWidth = from.borderRightWidth = "0px";
+        to.paddingLeft = cs.paddingLeft;
+        to.paddingRight = cs.paddingRight;
+        to.borderLeftWidth = cs.borderLeftWidth;
+        to.borderRightWidth = cs.borderRightWidth;
+      }
+      if (height) {
+        from.height = "0px";
+        to.height = `${last.current.h}px`;
+      }
+      const overflow = el.style.overflow;
+      el.style.overflow = "hidden";
+      const spring = getComputedStyle(document.documentElement).getPropertyValue("--spring").trim() || "cubic-bezier(0.23, 1, 0.32, 1)";
+      const grow = animate(el, [{ ...from, opacity: 0 }, { ...to, opacity: 1 }], { duration, easing: spring });
+      running.current = grow;
+      const done = () => {
+        running.current = null;
+        el.style.overflow = overflow;
+      };
+      if (grow) {
+        grow.onfinish = done;
+        grow.oncancel = done;
+      } else done();
+    }
 
     // a size change: animate from the old size to the new one
     const ro = new ResizeObserver(() => {

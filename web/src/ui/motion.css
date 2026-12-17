@@ -162,9 +162,16 @@
   place-items: center;
 }
 
-/* every layer of the swap is in the same cell */
+/* every layer of the swap is in the same cell, and an icon next to a label stays on one line with the button's own gap */
+.icon-swap {
+  gap: inherit;
+}
 .icon-swap > * {
   grid-area: 1 / 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: inherit;
 }
 
 /* the new icon sharpens in */

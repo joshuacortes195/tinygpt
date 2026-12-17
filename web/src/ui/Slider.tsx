@@ -15,10 +15,14 @@ type SliderProps = {
   valueText?: string;
   disabled?: boolean;
   className?: string;
+  // the id of hint text under the slider, read out with it
+  describedBy?: string;
+  // an id for the slider itself, so a label can point at it
+  id?: string;
 };
 
 // a slider whose track stretches when you drag past either end and springs back when you let go
-export function Slider({ value, min = 0, max, step = 1, onChange, label, valueText, disabled = false, className = "" }: SliderProps) {
+export function Slider({ value, min = 0, max, step = 1, onChange, label, valueText, disabled = false, className = "", describedBy, id }: SliderProps) {
   // the outer hit area, never scaled, so pointer math stays right while the bar stretches
   const track = useRef<HTMLDivElement>(null);
   // the part that stretches, the whole bar
@@ -129,6 +133,8 @@ export function Slider({ value, min = 0, max, step = 1, onChange, label, valueTe
     <div
       ref={track}
       role="slider"
+      id={id}
+      aria-describedby={describedBy}
       tabIndex={disabled ? -1 : 0}
       aria-label={label}
       aria-valuemin={min}
