@@ -327,6 +327,121 @@
   z-index: 1;
 }
 
+/* page transitions: the screen area and the bottom menu get their own layers, so only the screen moves */
+.ui-vt-page {
+  view-transition-name: ui-page;
+}
+.ui-vt-nav {
+  view-transition-name: ui-nav;
+}
+
+/* grow: the tapped thing and the new screen share a name, so the screen grows out of it */
+[data-vt-src] {
+  view-transition-name: ui-grow;
+}
+html[data-vt="grow"] .ui-vt-page:not(:has([data-vt-src])) {
+  view-transition-name: ui-grow;
+}
+
+/* the backdrop and menu stay put, nothing fades behind the moving screen */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+}
+
+/* slide forward: the old screen drifts left and dims, the new one comes in from the right */
+html[data-vt="forward"]::view-transition-old(ui-page) {
+  animation: vt-out-left 380ms var(--ease-out) both;
+}
+html[data-vt="forward"]::view-transition-new(ui-page) {
+  animation: vt-in-right 420ms var(--ease-out) both;
+}
+
+/* slide back: the same the other way */
+html[data-vt="back"]::view-transition-old(ui-page) {
+  animation: vt-out-right 380ms var(--ease-out) both;
+}
+html[data-vt="back"]::view-transition-new(ui-page) {
+  animation: vt-in-left 420ms var(--ease-out) both;
+}
+
+/* next page: the old page turns away from its left edge like paper, the new one is already underneath */
+html[data-vt="page-next"]::view-transition-old(ui-page) {
+  z-index: 2;
+  transform-origin: left center;
+  animation: vt-turn-away 600ms cubic-bezier(0.45, 0, 0.55, 1) both;
+}
+html[data-vt="page-next"]::view-transition-new(ui-page) {
+  animation: vt-settle 600ms var(--ease-out) both;
+}
+
+/* previous page: the page turns back over onto the stack */
+html[data-vt="page-prev"]::view-transition-new(ui-page) {
+  transform-origin: left center;
+  animation: vt-turn-back 600ms cubic-bezier(0.45, 0, 0.55, 1) both;
+}
+html[data-vt="page-prev"]::view-transition-old(ui-page) {
+  animation: vt-dim 600ms linear both;
+}
+
+/* grow: the tapped thing stretches into the new screen with the spring, the old screen fades back */
+::view-transition-group(ui-grow) {
+  animation-duration: 520ms;
+  animation-timing-function: var(--spring);
+}
+html[data-vt="grow"]::view-transition-old(ui-page) {
+  animation: vt-dim 300ms var(--ease-out) both;
+}
+
+/* the slides */
+@keyframes vt-out-left {
+  to {
+    transform: translateX(-28%);
+    opacity: 0;
+  }
+}
+@keyframes vt-in-right {
+  from {
+    transform: translateX(100%);
+  }
+}
+@keyframes vt-out-right {
+  to {
+    transform: translateX(28%);
+    opacity: 0;
+  }
+}
+@keyframes vt-in-left {
+  from {
+    transform: translateX(-100%);
+  }
+}
+
+/* the page turn, with a little shade as it lifts */
+@keyframes vt-turn-away {
+  to {
+    transform: perspective(1600px) rotateY(-105deg);
+    filter: brightness(0.6);
+  }
+}
+@keyframes vt-turn-back {
+  from {
+    transform: perspective(1600px) rotateY(-105deg);
+    filter: brightness(0.6);
+  }
+}
+@keyframes vt-settle {
+  from {
+    filter: brightness(0.75);
+  }
+}
+@keyframes vt-dim {
+  to {
+    opacity: 0;
+    filter: brightness(0.7);
+  }
+}
+
 /* reduced motion: nothing moves, only fades stay */
 @media (prefers-reduced-motion: reduce) {
   .is-picked,
@@ -357,6 +472,11 @@
   }
   .pop-out {
     animation: fade-only-out var(--dur-fast) linear forwards;
+  }
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
   }
   .focus-stage {
     -webkit-backdrop-filter: none;

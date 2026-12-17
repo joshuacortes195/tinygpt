@@ -1,7 +1,13 @@
 // app wide touch feel: press pulse, toggle squash and magnetic buttons. installed once, works on every button without wiring
 
-// what counts as a pressable thing. links get it by opting in with data-press
-const PRESSABLE = 'button:not([data-press="off"]), [role="button"]:not([data-press="off"]), [data-press]:not([data-press="off"])';
+// what counts as a pressable thing: every button, link, tab and toggle label, unless it opts out with data-press="off"
+const PRESSABLE = ["button", "a[href]", '[role="button"]', '[role="tab"]', "summary", "label:has(> input)", "[data-press]"]
+  .map((s) => `${s}:not([data-press="off"])`)
+  .join(", ");
+
+// older browsers without :has() would throw on the whole list, so they get it without the label part
+const PRESSABLE_SAFE = PRESSABLE.split(", ").filter((s) => !s.includes(":has(")).join(", ");
+let selector = PRESSABLE;
 
 // attributes that mean a toggle changed state
 const TOGGLE_ATTRS = ["aria-pressed", "aria-checked", "aria-expanded"];
@@ -32,17 +38,33 @@ const pressAnims = new WeakMap<Element, Animation>();
 // finds the pressable thing under an event, skips disabled ones
 function pressableFrom(target: EventTarget | null): HTMLElement | null {
   if (!(target instanceof Element)) return null;
-  const el = target.closest<HTMLElement>(PRESSABLE);
+  let el: HTMLElement | null;
+  try {
+    el = target.closest<HTMLElement>(selector);
+  } catch {
+    selector = PRESSABLE_SAFE;
+    el = target.closest<HTMLElement>(selector);
+  }
   if (!el || el.matches(":disabled, [aria-disabled='true']")) return null;
-  // inline things like a verse in a paragraph can't scale, they have their own picked look
-  if (getComputedStyle(el).display === "inline") return null;
   return el;
+}
+
+// inline things like a verse or a link in a sentence can't scale, they only get the ring
+function isInline(el: Element): boolean {
+  return getComputedStyle(el).display === "inline";
+}
+
+// the thing pressed in the last second, used to grow the next page out of it
+export function recentlyPressed(withinMs = 1000): Element | null {
+  if (!lastPressed || performance.now() - lastPressed.at > withinMs) return null;
+  const el = lastPressed.el.deref() ?? null;
+  return el && el.isConnected ? el : null;
 }
 
 // presses the button in a little, quick so it feels instant
 function pressIn(el: HTMLElement) {
   lastPressed = { el: new WeakRef(el), at: performance.now() };
-  if (prefersReducedMotion()) return;
+  if (prefersReducedMotion() || isInline(el)) return;
   pressAnims.get(el)?.cancel();
   const anim = animate(el, [{ scale: "1" }, { scale: "0.96" }], { duration: 110, easing: "cubic-bezier(0.23, 1, 0.32, 1)", fill: "forwards" });
   if (anim) pressAnims.set(el, anim);
@@ -51,6 +73,11 @@ function pressIn(el: HTMLElement) {
 // lets go: springs back with a small overshoot and sends a soft ring out from the edge
 function pressOut(el: HTMLElement) {
   if (prefersReducedMotion()) return;
+  // inline things skip the scale and just get the ring
+  if (isInline(el)) {
+    pulseRing(el);
+    return;
+  }
   const running = pressAnims.get(el);
   // starts from wherever the press got to
   const now = getComputedStyle(el).scale;
@@ -61,14 +88,18 @@ function pressOut(el: HTMLElement) {
     pressAnims.set(el, back);
     back.onfinish = () => pressAnims.delete(el);
   }
-  // the pulse ring, drawn with outline so it never needs extra elements
+  pulseRing(el);
+}
+
+// the pulse ring, drawn with outline so it never needs extra elements, a bit stronger so it reads on a phone
+function pulseRing(el: HTMLElement) {
   animate(
     el,
     [
-      { outline: "2px solid color-mix(in srgb, currentColor 40%, transparent)", outlineOffset: "0px" },
-      { outline: "2px solid transparent", outlineOffset: "7px" },
+      { outline: "2px solid color-mix(in srgb, currentColor 55%, transparent)", outlineOffset: "0px" },
+      { outline: "2px solid transparent", outlineOffset: "9px" },
     ],
-    { duration: 420, easing: "cubic-bezier(0.23, 1, 0.32, 1)" },
+    { duration: 460, easing: "cubic-bezier(0.23, 1, 0.32, 1)" },
   );
 }
 

@@ -13,10 +13,12 @@ type FocusStageProps = {
   zIndex?: number;
   // extra room around the target's lines, in px
   pad?: number;
+  // holds the page behind still while staged, so swiping in the sheet can't drag the focus around. on by default
+  lockScroll?: boolean;
 };
 
 // dims and blurs the page behind a sheet, leaving the thing in focus sharp. taps pass straight through
-export function FocusStage({ target, active, zIndex = 25, pad = 4 }: FocusStageProps) {
+export function FocusStage({ target, active, zIndex = 25, pad = 4, lockScroll = true }: FocusStageProps) {
   const layer = useRef<HTMLDivElement>(null);
   const { mounted, leaving } = usePresence(active, 300);
   // keeps the hole on the target while the page scrolls or resizes
@@ -48,6 +50,29 @@ export function FocusStage({ target, active, zIndex = 25, pad = 4 }: FocusStageP
       ro?.disconnect();
     };
   }, [mounted, target, pad]);
+
+  // freezes the scroll box around the target and the page itself while staged, then puts them back
+  useLayoutEffect(() => {
+    if (!active || !lockScroll) return;
+    const boxes: HTMLElement[] = [];
+    // every scrolling ancestor of the target, plus the page
+    for (let el = target?.parentElement ?? null; el; el = el.parentElement) {
+      const oy = getComputedStyle(el).overflowY;
+      if (oy === "auto" || oy === "scroll") boxes.push(el);
+    }
+    if (document.scrollingElement instanceof HTMLElement) boxes.push(document.scrollingElement);
+    const saved = boxes.map((el) => [el.style.overflow, el.style.overscrollBehavior] as const);
+    boxes.forEach((el) => {
+      el.style.overflow = "hidden";
+      el.style.overscrollBehavior = "none";
+    });
+    return () => {
+      boxes.forEach((el, i) => {
+        el.style.overflow = saved[i][0];
+        el.style.overscrollBehavior = saved[i][1];
+      });
+    };
+  }, [active, lockScroll, target]);
 
   if (!mounted) return null;
   // the layer itself, see .focus-stage in motion.css
