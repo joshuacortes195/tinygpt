@@ -1,0 +1,374 @@
+/* the shared interaction kit: easings, selection, highlights, reveals, skeletons. js parts live next to this file */
+
+/* lets the mask reveal animate a percent inside a gradient */
+@property --reveal {
+  syntax: "<percentage>";
+  inherits: false;
+  initial-value: 120%;
+}
+
+/* everything below sits in the components layer, so tailwind utilities and app css can still override it */
+@layer components {
+/* easings and timings every animation pulls from */
+:root {
+  /* fast out, soft landing, for most enters */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  /* for things moving across the screen */
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  /* a small springy overshoot, for things settling back */
+  --spring: linear(0, 0.006, 0.025 2.8%, 0.101 6.1%, 0.539 18.9%, 0.721 25.3%, 0.849 31.5%, 0.937 38.1%, 0.968 41.8%, 0.991 45.7%, 1.006 50.1%, 1.015 55%, 1.017 63.9%, 1.001 85.6%, 1);
+  /* bouncier spring, for squash and pops */
+  --spring-bouncy: linear(0, 0.009, 0.035 2.1%, 0.141 4.4%, 0.723 12.9%, 0.938 16.7%, 1.017 19.4%, 1.077 22.3%, 1.121 26.5%, 1.13 29.7%, 1.115 33.3%, 1.026 43.6%, 0.995 49.6%, 0.983 56.4%, 0.996 72.5%, 1);
+  --dur-press: 110ms;
+  --dur-fast: 180ms;
+  --dur-med: 280ms;
+  --dur-slow: 420ms;
+  /* everything has to answer inside this, the doherty threshold */
+  --dur-max: 400ms;
+  /* the kit's colors, each app points these at its own tokens */
+  --ui-accent: var(--accent, #f0c47a);
+  --ui-ink: var(--ink, #eadfcc);
+  --ui-danger: var(--ribbon, #d23a2e);
+  /* quiet text, and the fill of a picked pill */
+  --ui-muted: var(--muted, #b5a790);
+  --ui-pill: var(--cream, #eadfcc);
+}
+
+/* selected text gets a dotted underline in the accent color, plus a light tint */
+::selection {
+  background: color-mix(in srgb, var(--ui-accent) 22%, transparent);
+  color: inherit;
+  text-decoration: underline dotted var(--ui-accent);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.22em;
+}
+
+/* the same dotted underline for something the app has picked, like a verse */
+.is-picked {
+  text-decoration: underline dotted var(--ui-accent);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.26em;
+  text-decoration-skip-ink: none;
+  animation: picked-in var(--dur-med) var(--ease-out);
+}
+
+/* the underline color fades in when something gets picked */
+@keyframes picked-in {
+  from {
+    text-decoration-color: transparent;
+  }
+}
+
+/* highlight that follows each line of text instead of one big box */
+.hl-line {
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  padding: 0 0.18em;
+  margin: 0 -0.18em;
+  border-radius: 0.32em;
+  background-image: linear-gradient(var(--hl-color, var(--ui-accent)), var(--hl-color, var(--ui-accent)));
+  background-repeat: no-repeat;
+  background-size: 100% 100%;
+  transition: background-size var(--dur-slow) var(--ease-out);
+}
+
+/* a highlight that was just added sweeps in along each line */
+.hl-line.hl-sweep {
+  animation: hl-sweep 520ms var(--ease-out);
+}
+
+/* the sweep, left to right on every line at once */
+@keyframes hl-sweep {
+  from {
+    background-size: 0% 100%;
+  }
+}
+
+/* mask reveal, wipes in from the top with a soft edge */
+.reveal-mask {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(var(--reveal) - 20%), transparent var(--reveal));
+  mask-image: linear-gradient(to bottom, #000 calc(var(--reveal) - 20%), transparent var(--reveal));
+  animation: reveal-down var(--dur-slow) var(--ease-out) both;
+}
+
+/* mask reveal sideways, for a line of text */
+.reveal-wipe {
+  -webkit-mask-image: linear-gradient(to right, #000 calc(var(--reveal) - 20%), transparent var(--reveal));
+  mask-image: linear-gradient(to right, #000 calc(var(--reveal) - 20%), transparent var(--reveal));
+  animation: reveal-down var(--dur-slow) var(--ease-out) both;
+}
+
+/* runs the reveal edge from above the box to past its end */
+@keyframes reveal-down {
+  from {
+    --reveal: 0%;
+  }
+  to {
+    --reveal: 120%;
+  }
+}
+
+/* skeleton block, a soft shimmer while something loads */
+.skeleton {
+  display: block;
+  border-radius: 8px;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--ui-ink) 8%, transparent) 0%, color-mix(in srgb, var(--ui-ink) 16%, transparent) 50%, color-mix(in srgb, var(--ui-ink) 8%, transparent) 100%);
+  background-size: 200% 100%;
+  animation: skeleton-shimmer 1.4s ease-in-out infinite;
+}
+
+/* skeleton shimmer, slides the light across */
+@keyframes skeleton-shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
+}
+
+/* one skeleton line of text, sized to the line it stands in for */
+.skeleton-line {
+  height: 0.8em;
+  margin: 0.45em 0;
+}
+
+/* skeleton and content share one spot so the swap never moves the layout */
+.skeleton-swap {
+  display: grid;
+}
+
+/* both layers sit in the same grid cell */
+.skeleton-swap > * {
+  grid-area: 1 / 1;
+}
+
+/* the skeleton fades and blurs away when the content lands */
+.skeleton-out {
+  animation: blur-out var(--dur-med) var(--ease-out) forwards;
+  pointer-events: none;
+}
+
+/* the content comes in behind it with the mask reveal */
+.skeleton-in {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(var(--reveal) - 20%), transparent var(--reveal));
+  mask-image: linear-gradient(to bottom, #000 calc(var(--reveal) - 20%), transparent var(--reveal));
+  animation: reveal-down var(--dur-slow) var(--ease-out) both;
+}
+
+/* icon swap: old and new stack in one spot */
+.icon-swap {
+  display: inline-grid;
+  place-items: center;
+}
+
+/* every layer of the swap is in the same cell */
+.icon-swap > * {
+  grid-area: 1 / 1;
+}
+
+/* the new icon sharpens in */
+.icon-swap .swap-in {
+  animation: blur-in var(--dur-fast) var(--ease-out) both;
+}
+
+/* the old one blurs out */
+.icon-swap .swap-out {
+  animation: blur-out var(--dur-fast) var(--ease-out) forwards;
+  pointer-events: none;
+}
+
+/* cross fade in with a blur and a small grow */
+@keyframes blur-in {
+  from {
+    opacity: 0;
+    filter: blur(4px);
+    scale: 0.7;
+  }
+}
+
+/* cross fade out with a blur and a small shrink */
+@keyframes blur-out {
+  to {
+    opacity: 0;
+    filter: blur(4px);
+    scale: 0.7;
+  }
+}
+
+/* popovers grow out of the button that opened them, the origin is set inline */
+.pop-in {
+  animation: pop-in var(--dur-med) var(--spring) both;
+}
+
+/* and shrink back into it */
+.pop-out {
+  animation: pop-out var(--dur-fast) var(--ease-out) forwards;
+  pointer-events: none;
+}
+
+/* growing out of the button */
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    scale: 0.6;
+    filter: blur(6px);
+  }
+}
+
+/* shrinking back into it */
+@keyframes pop-out {
+  to {
+    opacity: 0;
+    scale: 0.6;
+    filter: blur(6px);
+  }
+}
+
+/* staged focus: the dim and blur layer behind a sheet, with a hole cut for the thing in focus */
+.focus-stage {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background: rgba(8, 6, 4, 0.42);
+  -webkit-backdrop-filter: blur(3px) saturate(0.85);
+  backdrop-filter: blur(3px) saturate(0.85);
+  animation: fade-only-in var(--dur-med) var(--ease-out) both;
+}
+
+/* fades back out when the sheet closes */
+.focus-stage.is-leaving {
+  animation: fade-only-out var(--dur-med) var(--ease-out) forwards;
+}
+
+/* hold to confirm pill, the fill sits behind the label */
+.hold-btn {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+/* the fill, scaled from the left by the hold progress */
+.hold-fill {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  transform-origin: left center;
+  transform: scaleX(var(--hold, 0));
+  background: var(--hold-color, color-mix(in srgb, var(--ui-danger) 85%, transparent));
+}
+
+/* a quick tap instead of a hold gives the pill a small shake */
+.hold-nudge {
+  animation: hold-nudge 360ms var(--ease-out);
+}
+
+/* the shake */
+@keyframes hold-nudge {
+  20% {
+    translate: -4px 0;
+  }
+  45% {
+    translate: 4px 0;
+  }
+  70% {
+    translate: -2px 0;
+  }
+}
+
+/* progress button: the button itself fills like a bar */
+.progress-btn {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+}
+
+/* the bar inside the button */
+.progress-fill {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  transform-origin: left center;
+  transform: scaleX(var(--progress, 0));
+  background: color-mix(in srgb, currentColor 22%, transparent);
+  transition: transform var(--dur-med) var(--ease-out);
+}
+
+/* when it's done the bar fades away and the button is itself again */
+.progress-btn.is-done .progress-fill {
+  opacity: 0;
+  transition:
+    transform var(--dur-fast) var(--ease-out),
+    opacity var(--dur-slow) var(--ease-out) 260ms;
+}
+
+/* glide pill, the sliding background behind the active tab */
+.glide-pill {
+  position: absolute;
+  z-index: 0;
+  border-radius: 9999px;
+  pointer-events: none;
+}
+
+/* tabs sit above the pill */
+.glide-host > :not(.glide-pill) {
+  position: relative;
+  z-index: 1;
+}
+
+/* reduced motion: nothing moves, only fades stay */
+@media (prefers-reduced-motion: reduce) {
+  .is-picked,
+  .hl-line.hl-sweep,
+  .reveal-mask,
+  .reveal-wipe,
+  .skeleton-in,
+  .hold-nudge {
+    animation: none !important;
+  }
+  .skeleton {
+    animation: none;
+  }
+  .hl-line,
+  .progress-fill,
+  .progress-btn.is-done .progress-fill {
+    transition: opacity var(--dur-fast) linear;
+  }
+  .icon-swap .swap-in {
+    animation: fade-only-in var(--dur-fast) linear both;
+  }
+  .icon-swap .swap-out,
+  .skeleton-out {
+    animation: fade-only-out var(--dur-fast) linear forwards;
+  }
+  .pop-in {
+    animation: fade-only-in var(--dur-fast) linear both;
+  }
+  .pop-out {
+    animation: fade-only-out var(--dur-fast) linear forwards;
+  }
+  .focus-stage {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+/* plain fades for reduced motion */
+@keyframes fade-only-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* plain fade out */
+@keyframes fade-only-out {
+  to {
+    opacity: 0;
+  }
+}
+
+}

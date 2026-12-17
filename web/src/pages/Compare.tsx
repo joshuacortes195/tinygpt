@@ -9,6 +9,7 @@ import { useModel } from '../hooks/useModel'
 import { formatCount } from '../lib/format'
 import { preparePrompt, startSettings } from '../lib/recipePrompt'
 import type { ExtraEntry, ManifestEntry, SamplingSettings } from '../lib/types'
+import { ProgressButton } from '../ui'
 
 interface Props {
   models: ManifestEntry[]
@@ -102,10 +103,25 @@ export function Compare({ models, defaultId, extras, pair }: Props) {
           onChange={(e) => setPrompt(e.target.value)}
         />
         <div>
-          <button type="submit" className={`btn ${running ? '' : 'btn-primary'} min-w-36`} disabled={!ready}>
-            {running ? <StopIcon size={16} weight="fill" /> : <PlayIcon size={16} weight="fill" />}
-            {running ? 'Stop' : 'Run both'}
-          </button>
+          {/* the button fills while both models run, tap it again to stop */}
+          <ProgressButton
+            type="submit"
+            data-magnetic
+            className={`btn ${running ? '' : 'btn-primary'} min-w-36`}
+            disabled={!ready}
+            pending={running}
+            workingLabel={
+              <span className="inline-flex items-center gap-2 whitespace-nowrap">
+                <StopIcon size={16} weight="fill" />
+                Stop
+              </span>
+            }
+          >
+            <span className="inline-flex items-center gap-2 whitespace-nowrap">
+              <PlayIcon size={16} weight="fill" />
+              Run both
+            </span>
+          </ProgressButton>
         </div>
       </form>
 

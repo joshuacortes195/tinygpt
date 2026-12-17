@@ -7,6 +7,7 @@ import { learningLink, REPO_URL } from '../lib/links'
 import { loadConfig, loadMetrics } from '../lib/manifest'
 import { MOCK_ENTRY } from '../lib/models'
 import type { ManifestEntry, Metrics, ModelConfig } from '../lib/types'
+import { SkeletonSwap } from '../ui'
 
 // short write-ups, each one links to the longer notes in the repo
 const NOTES = [
@@ -104,9 +105,11 @@ export function Build({ models, defaultId }: Props) {
               Could not load this model's details: {error}
             </p>
           )}
-          {!config && !error && <div className="skeleton h-64 w-full" aria-label="Loading model details" />}
-
-          {/* model facts read from config.json */}
+          {/* model facts read from config.json, the skeleton holds the spot while it loads */}
+          <SkeletonSwap
+            loading={!config && !error}
+            skeleton={<div className="skeleton h-64 w-full" aria-label="Loading model details" />}
+          >
           {config && (
             <dl className="grid grid-cols-2 overflow-hidden rounded-lg border-t border-l border-border">
               <Stat label="Parameters" value={formatCount(config.params)} strong />
@@ -128,19 +131,24 @@ export function Build({ models, defaultId }: Props) {
               />
             </dl>
           )}
+          </SkeletonSwap>
         </div>
 
         <div className="cell min-w-0 border-t border-border lg:border-t-0 lg:border-l">
           <h2 className="eyebrow mb-5">Loss during training</h2>
-          {data ? (
-            data.metrics ? (
-              <LossChart metrics={data.metrics} />
-            ) : (
-              <p className="text-muted">No training history was saved for this model.</p>
-            )
-          ) : (
-            !error && <div className="skeleton aspect-[2/1] w-full" aria-label="Loading the loss curve" />
-          )}
+          {/* the loss curve, its skeleton hands off once the metrics arrive */}
+          <SkeletonSwap
+            loading={!data && !error}
+            skeleton={<div className="skeleton aspect-[2/1] w-full" aria-label="Loading the loss curve" />}
+          >
+            {data ? (
+              data.metrics ? (
+                <LossChart metrics={data.metrics} />
+              ) : (
+                <p className="text-muted">No training history was saved for this model.</p>
+              )
+            ) : null}
+          </SkeletonSwap>
         </div>
       </section>
 

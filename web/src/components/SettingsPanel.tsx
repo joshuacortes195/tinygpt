@@ -1,6 +1,7 @@
 import { DiceFiveIcon } from '@phosphor-icons/react'
 import { useId } from 'react'
 import type { SamplingSettings } from '../lib/types'
+import { Slider as UiSlider } from '../ui'
 
 interface Props {
   settings: SamplingSettings
@@ -108,25 +109,25 @@ function Slider({ label, hint, value, min, max, step, format, onChange, disabled
   const id = useId()
   return (
     <div className="grid gap-1">
+      {/* the label row, name on the left and the number on the right */}
       <div className="flex items-baseline justify-between gap-3">
-        <label htmlFor={id} className="label">
+        <span className="label">
           {label}
-        </label>
-        <output htmlFor={id} className="num text-sm text-accent">
+        </span>
+        <output className="num text-sm text-accent">
           {format(value)}
         </output>
       </div>
-      <input
-        id={id}
-        type="range"
-        className="slider"
+      {/* the rubber band bar, same value and steps as before */}
+      <UiSlider
+        label={label}
+        value={value}
         min={min}
         max={max}
         step={step}
-        value={value}
+        valueText={format(value)}
         disabled={disabled}
-        aria-describedby={`${id}-hint`}
-        onChange={(e) => onChange(Number(e.target.value))}
+        onChange={onChange}
       />
       <p id={`${id}-hint`} className="text-xs leading-relaxed text-muted">
         {hint}

@@ -4,6 +4,7 @@ import { formatBytes } from '../lib/format'
 import { modelsBaseUrl } from '../lib/manifest'
 import type { ExtraEntry, SamplingSettings } from '../lib/types'
 import type { BigRequest, BigResponse } from './bigmodel.worker'
+import { ProgressButton } from '../ui'
 
 type Status = 'idle' | 'loading' | 'ready' | 'running' | 'error'
 
@@ -125,17 +126,25 @@ export function BigModelPanel({ entry, prompt, settings }: Props) {
       {(status === 'ready' || status === 'running') && (
         <div className="grid gap-4">
           <div>
-            {status === 'running' ? (
-              <button type="button" className="btn min-w-36" onClick={() => post({ type: 'stop' })}>
-                <StopIcon size={16} weight="fill" />
-                Stop
-              </button>
-            ) : (
-              <button type="button" className="btn btn-primary" onClick={run}>
+            {/* the button fills while the text is written, tap it again to stop */}
+            <ProgressButton
+              type="button"
+              data-magnetic
+              className={`btn ${status === 'running' ? '' : 'btn-primary'} min-w-36`}
+              pending={status === 'running'}
+              workingLabel={
+                <span className="inline-flex items-center gap-2 whitespace-nowrap">
+                  <StopIcon size={16} weight="fill" />
+                  Stop
+                </span>
+              }
+              onClick={() => (status === 'running' ? post({ type: 'stop' }) : run())}
+            >
+              <span className="inline-flex items-center gap-2 whitespace-nowrap">
                 <PlayIcon size={16} weight="fill" />
                 Run the prompt above
-              </button>
-            )}
+              </span>
+            </ProgressButton>
           </div>
           <div className="min-h-24 border-t border-border pt-4">
             {text || status === 'running' ? (

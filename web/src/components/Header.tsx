@@ -1,6 +1,7 @@
 import { GithubLogoIcon, MoonIcon, SunIcon } from '@phosphor-icons/react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { REPO_URL } from '../lib/links'
+import { GlidePill, IconSwap } from '../ui'
 
 export type Page = 'try' | 'compare' | 'build'
 
@@ -17,6 +18,8 @@ function currentTheme(): 'light' | 'dark' {
 
 export function Header({ page }: { page: Page }) {
   const [theme, setTheme] = useState<'light' | 'dark'>(currentTheme)
+  // the row of page links, the glide pill slides between them
+  const nav = useRef<HTMLElement>(null)
 
   // applies the theme and remembers the choice for next visit
   useEffect(() => {
@@ -43,7 +46,9 @@ export function Header({ page }: { page: Page }) {
         </a>
 
         {/* page links, they scroll sideways on very small phones */}
-        <nav aria-label="Pages" className="-mx-1 flex min-w-0 flex-1 gap-1 overflow-x-auto px-1">
+        <nav ref={nav} aria-label="Pages" className="glide-host relative -mx-1 flex min-w-0 flex-1 gap-1 overflow-x-auto px-1">
+          {/* the pill that slides under the page you are on */}
+          <GlidePill hostRef={nav} activeKey={page} />
           {LINKS.map((link) => (
             <a
               key={link.page}
@@ -58,7 +63,8 @@ export function Header({ page }: { page: Page }) {
           ))}
         </nav>
 
-        <a href={REPO_URL} className="btn btn-ghost w-11 shrink-0 px-0" aria-label="Source code on GitHub">
+        {/* a link that looks like a button, so it gets the press pulse too */}
+        <a href={REPO_URL} data-press className="btn btn-ghost w-11 shrink-0 px-0" aria-label="Source code on GitHub">
           <GithubLogoIcon size={20} />
         </a>
         <button
@@ -67,7 +73,8 @@ export function Header({ page }: { page: Page }) {
           className="btn btn-ghost w-11 shrink-0 px-0"
           aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
         >
-          {theme === 'dark' ? <SunIcon size={20} /> : <MoonIcon size={20} />}
+          {/* sun and moon cross fade when the theme flips */}
+          <IconSwap swapKey={theme}>{theme === 'dark' ? <SunIcon size={20} /> : <MoonIcon size={20} />}</IconSwap>
         </button>
       </div>
     </header>

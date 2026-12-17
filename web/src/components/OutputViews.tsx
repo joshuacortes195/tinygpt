@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { GlidePill } from '../ui'
 import { formatPercent, visibleToken } from '../lib/format'
 import type { LoadedModel } from '../lib/models'
 import type { TokenInfo } from '../lib/types'
@@ -207,7 +208,7 @@ export function ProbabilityView({ model, tokens }: ViewProps) {
 
       {/* the top 10 guesses for the picked step */}
       {token && (
-        <div key={active} className="reveal" aria-live="polite">
+        <div key={active} className="reveal-mask" aria-live="polite">
           <h3 className="label">
             Top guesses for token {active - firstGenerated + 1}
           </h3>
@@ -335,10 +336,14 @@ export function AttentionView({ model, tokens, running }: ViewProps) {
 
 // row of numbered buttons for choosing a layer or a head
 function Stepper({ label, count, value, onChange }: { label: string; count: number; value: number; onChange: (v: number) => void }) {
+  // the row the glide pill sits in
+  const row = useRef<HTMLDivElement>(null)
   return (
     <div className="grid gap-1.5">
       <span className="label">{label}</span>
-      <div className="flex flex-wrap gap-1" role="group" aria-label={label}>
+      <div ref={row} className="glide-host relative flex flex-wrap gap-1" role="group" aria-label={label}>
+        {/* the pill slides to the number you picked */}
+        <GlidePill hostRef={row} activeKey={value} />
         {Array.from({ length: count }, (_, i) => (
           <button
             key={i}
@@ -347,7 +352,7 @@ function Stepper({ label, count, value, onChange }: { label: string; count: numb
             onClick={() => onChange(i)}
             className={`num h-11 min-w-11 cursor-pointer rounded-md border px-2 text-sm transition-colors sm:h-9 sm:min-w-9 ${
               i === value
-                ? 'border-transparent bg-accent font-semibold text-accent-fg'
+                ? 'border-transparent font-semibold text-text'
                 : 'border-border bg-transparent text-muted hover:border-border-strong hover:text-text'
             }`}
           >

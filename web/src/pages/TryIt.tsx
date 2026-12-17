@@ -1,5 +1,5 @@
 import { PlayIcon, StopIcon } from '@phosphor-icons/react'
-import { useId, useMemo, useState } from 'react'
+import { useId, useMemo, useRef, useState } from 'react'
 import { ModelPicker } from '../components/ModelPicker'
 import { AttentionView, ProbabilityView, TextView, TokenView } from '../components/OutputViews'
 import { SettingsPanel } from '../components/SettingsPanel'
@@ -7,6 +7,7 @@ import { useGeneration } from '../hooks/useGeneration'
 import { useModel } from '../hooks/useModel'
 import { preparePrompt, startSettings } from '../lib/recipePrompt'
 import type { ManifestEntry, SamplingSettings } from '../lib/types'
+import { GlidePill, ProgressButton, SkeletonSwap } from '../ui'
 
 // starting prompts for models that don't bring their own
 const EXAMPLES = ['Chocolate Chip Cookies', 'Chicken Noodle Soup', 'Banana Bread', 'Garlic Butter Pasta']
@@ -46,6 +47,8 @@ export function TryIt({ models, selectedId, onSelect }: Props) {
   const [settings, setSettings] = useState<SamplingSettings>(() => startSettings(entry))
   const [view, setView] = useState<ViewId>('text')
   const [retry, setRetry] = useState(0)
+  // the row of output tabs, the glide pill slides under the open one
+  const tabs = useRef<HTMLDivElement>(null)
 
   const state = useModel(entry, retry)
   const model = state.status === 'ready' ? state.model : null
@@ -114,10 +117,25 @@ export function TryIt({ models, selectedId, onSelect }: Props) {
               }}
             />
             <div className="flex flex-wrap items-center gap-2">
-              <button type="submit" className={`btn ${running ? '' : 'btn-primary'} min-w-32`} disabled={!model}>
-                {running ? <StopIcon size={16} weight="fill" /> : <PlayIcon size={16} weight="fill" />}
-                {running ? 'Stop' : 'Generate'}
-              </button>
+              {/* the button fills while the text is written, tap it again to stop */}
+              <ProgressButton
+                type="submit"
+                data-magnetic
+                className={`btn ${running ? '' : 'btn-primary'} min-w-32`}
+                disabled={!model}
+                pending={running}
+                workingLabel={
+                  <span className="inline-flex items-center gap-2 whitespace-nowrap">
+                    <StopIcon size={16} weight="fill" />
+                    Stop
+                  </span>
+                }
+              >
+                <span className="inline-flex items-center gap-2 whitespace-nowrap">
+                  <PlayIcon size={16} weight="fill" />
+                  Generate
+                </span>
+              </ProgressButton>
               {/* one tap starting points, labelled by their first line */}
               <div className="flex flex-wrap gap-2" aria-label="Example prompts">
                 {examples.map((example) => (
@@ -139,7 +157,9 @@ export function TryIt({ models, selectedId, onSelect }: Props) {
 
           {/* what the model wrote, with four ways to look at it */}
           <section aria-label="Output" className="min-w-0">
-            <div role="tablist" aria-label="Output views" className="flex overflow-x-auto border-b border-border px-2 sm:px-5">
+            <div ref={tabs} role="tablist" aria-label="Output views" className="glide-host relative flex overflow-x-auto border-b border-border px-2 sm:px-5">
+              {/* the pill that slides under the open tab */}
+              <GlidePill hostRef={tabs} activeKey={view} />
               {VIEWS.map((v) => (
                 <button
                   key={v.id}
@@ -164,13 +184,17 @@ export function TryIt({ models, selectedId, onSelect }: Props) {
                   Something went wrong while generating: {error}
                 </p>
               )}
-              {!model && state.status !== 'error' && (
-                <div className="grid gap-3" aria-label="Loading the model">
-                  <div className="skeleton h-5 w-11/12" />
-                  <div className="skeleton h-5 w-4/5" />
-                  <div className="skeleton h-5 w-2/3" />
-                </div>
-              )}
+              {/* the output shows a skeleton while the model loads, then hands off to the text */}
+              <SkeletonSwap
+                loading={!model && state.status !== 'error'}
+                skeleton={
+                  <div className="grid gap-3" aria-label="Loading the model">
+                    <div className="skeleton h-5 w-11/12" />
+                    <div className="skeleton h-5 w-4/5" />
+                    <div className="skeleton h-5 w-2/3" />
+                  </div>
+                }
+              >
               {!model && state.status === 'error' && (
                 <p className="text-muted">The model did not load. Check the message next to the model picker.</p>
               )}
@@ -188,6 +212,7 @@ export function TryIt({ models, selectedId, onSelect }: Props) {
               {model && hasOutput && view === 'attention' && (
                 <AttentionView model={model} tokens={tokens} running={running} />
               )}
+              </SkeletonSwap>
             </div>
 
             {/* speed and why it stopped */}
