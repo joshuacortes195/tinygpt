@@ -1,7 +1,7 @@
 import { ArrowClockwiseIcon, WarningIcon } from '@phosphor-icons/react'
 import { useId } from 'react'
 import type { ModelState } from '../hooks/useModel'
-import { formatBytes, formatCount } from '../lib/format'
+import { formatCount } from '../lib/format'
 import type { ManifestEntry } from '../lib/types'
 
 const BACKEND_LABEL = { webgpu: 'WebGPU', wasm: 'WebAssembly (CPU)', mock: 'Mock' } as const
@@ -90,10 +90,13 @@ export function ModelPicker({ label = 'Model', models, selectedId, onSelect, sta
 function LoadingBar({ state }: { state: Extract<ModelState, { status: 'loading' }> }) {
   const p = state.progress
   const fraction = p && p.stage === 'download' && p.total > 0 ? p.loaded / p.total : p ? 1 : 0
+  // the size is in the words from the first moment, so the download never comes as a surprise
   const text = !p
     ? 'Getting ready'
     : p.stage === 'download'
-      ? `Downloading ${formatBytes(p.loaded)} of ${formatBytes(p.total)}`
+      ? p.total > 0
+        ? `Downloading the model (${Math.round(p.total / 1e6)} MB)`
+        : 'Downloading the model'
       : 'Starting the model'
 
   return (

@@ -15,12 +15,21 @@ export function useGeneration(model: LoadedModel | null) {
     abortRef.current?.abort()
   }, [])
 
+  // remembers which model the output on screen belongs to
+  const [shownModel, setShownModel] = useState(model)
   // switching models throws away the old output, the token ids wouldn't mean the same thing
-  useEffect(() => {
-    abortRef.current?.abort()
+  if (shownModel !== model) {
+    setShownModel(model)
     setTokens([])
     setStats(null)
     setError(null)
+  }
+
+  // a model switch stops whatever was still writing
+  useEffect(() => {
+    abortRef.current?.abort()
+    // forget the stopped run so its stats can't land on the new model
+    abortRef.current = null
   }, [model])
 
   const run = useCallback(

@@ -4,6 +4,8 @@ A GPT-style language model I built from scratch: my own tokenizer, my own transf
 
 **Try it: https://joshuacortes195.github.io/tinygpt/**
 
+The demo downloads about 110 MB of model the first time you run it.
+
 ![Demo of the site](docs/demo.gif)
 
 ## What it does

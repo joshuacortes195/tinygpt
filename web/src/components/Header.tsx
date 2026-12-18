@@ -26,6 +26,25 @@ export function Header({ page }: { page: Page }) {
     document.documentElement.dataset.theme = theme
   }, [theme])
 
+  // marks the nav when there are more links off to the right, the css fades that edge
+  useEffect(() => {
+    const el = nav.current
+    if (!el) return
+    // more to scroll when the content is wider than the box and we aren't at the end yet
+    const update = () => {
+      el.dataset.more = el.scrollWidth - el.clientWidth - el.scrollLeft > 1 ? 'true' : 'false'
+    }
+    update()
+    el.addEventListener('scroll', update, { passive: true })
+    // a resize can change how much fits, so check again
+    const observer = new ResizeObserver(update)
+    observer.observe(el)
+    return () => {
+      el.removeEventListener('scroll', update)
+      observer.disconnect()
+    }
+  }, [])
+
   function toggleTheme() {
     const next = theme === 'dark' ? 'light' : 'dark'
     setTheme(next)
@@ -40,13 +59,13 @@ export function Header({ page }: { page: Page }) {
     <header className="sticky top-0 z-20 border-b border-border bg-bg/90 backdrop-blur">
       <div className="frame flex h-14 items-center gap-2 !pb-0 sm:gap-6">
         {/* site name with a little tomato dot next to it */}
-        <a href="#/" className="flex shrink-0 items-center gap-2 font-[family-name:var(--font-display)] text-xl font-medium tracking-tight">
+        <a href="#/" className="inline-flex min-h-11 shrink-0 items-center gap-2 font-[family-name:var(--font-display)] text-xl font-medium tracking-tight">
           <span className="h-2.5 w-2.5 rounded-full bg-accent" aria-hidden="true" />
           TinyGPT
         </a>
 
         {/* page links, they scroll sideways on very small phones */}
-        <nav ref={nav} aria-label="Pages" className="glide-host relative -mx-1 flex min-w-0 flex-1 gap-1 overflow-x-auto px-1">
+        <nav ref={nav} aria-label="Pages" className="nav-fade glide-host relative -mx-1 flex min-w-0 flex-1 gap-1 overflow-x-auto px-1">
           {/* the pill that slides under the page you are on */}
           <GlidePill hostRef={nav} activeKey={page} />
           {LINKS.map((link) => (

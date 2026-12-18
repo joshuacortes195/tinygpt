@@ -327,3 +327,9 @@ h1 {
     transition: none;
   }
 }
+
+/* fades the right edge of the page links, only while there are more links to scroll to */
+.nav-fade[data-more='true'] {
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 2rem), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 2rem), transparent);
+}

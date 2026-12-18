@@ -72,7 +72,7 @@ export function SettingsPanel({ settings, onChange, disabled }: Props) {
             type="number"
             inputMode="numeric"
             min={0}
-            className="field num min-w-0 flex-1"
+            className="field num min-h-11 min-w-0 flex-1"
             value={settings.seed}
             disabled={disabled}
             onChange={(e) => set({ seed: Math.max(0, Math.floor(Number(e.target.value) || 0)) })}

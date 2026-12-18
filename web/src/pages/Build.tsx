@@ -47,22 +47,28 @@ export function Build({ models, defaultId }: Props) {
   const selectId = useId()
   const real = useMemo(() => models.filter((m) => m.id !== MOCK_ENTRY.id), [models])
   const [id, setId] = useState(real.some((m) => m.id === defaultId) ? defaultId : (real[0]?.id ?? ''))
-  const [data, setData] = useState<{ config: ModelConfig; metrics: Metrics | null } | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  // the details for one model, tagged with its id so an old model's details never show for a new pick
+  const [result, setResult] = useState<{
+    id: string
+    data: { config: ModelConfig; metrics: Metrics | null } | null
+    error: string | null
+  } | null>(null)
+  // only use the result when it is for the model picked right now
+  const current = result?.id === id ? result : null
+  const data = current?.data ?? null
+  const error = current?.error ?? null
 
   // stats and loss curve come straight from the model's own files
   useEffect(() => {
     const entry = real.find((m) => m.id === id)
     if (!entry) return
     let cancelled = false
-    setData(null)
-    setError(null)
     Promise.all([loadConfig(entry), loadMetrics(entry).catch(() => null)])
       .then(([config, metrics]) => {
-        if (!cancelled) setData({ config, metrics })
+        if (!cancelled) setResult({ id, data: { config, metrics }, error: null })
       })
       .catch((err: unknown) => {
-        if (!cancelled) setError(err instanceof Error ? err.message : String(err))
+        if (!cancelled) setResult({ id, data: null, error: err instanceof Error ? err.message : String(err) })
       })
     return () => {
       cancelled = true

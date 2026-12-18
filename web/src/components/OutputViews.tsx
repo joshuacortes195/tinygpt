@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { GlidePill } from '../ui'
 import { formatPercent, visibleToken } from '../lib/format'
+import type { TextGenerator } from '../generator/types'
 import type { LoadedModel } from '../lib/models'
 import type { TokenInfo } from '../lib/types'
 
@@ -248,11 +249,14 @@ export function AttentionView({ model, tokens, running }: ViewProps) {
   const [layer, setLayer] = useState(0)
   const [head, setHead] = useState(0)
   const [focus, setFocus] = useState<number | null>(null)
-  const [state, setState] = useState<
-    | { status: 'idle' | 'loading' }
-    | { status: 'ready'; size: number; layers: number; heads: number; data: Float32Array; ids: number[] }
-    | { status: 'error'; message: string }
-  >({ status: 'idle' })
+  // the answer from the model, tagged with the token ids and model it was asked for
+  const [answer, setAnswer] = useState<{
+    ids: number[]
+    getAttention: NonNullable<TextGenerator['attention']>
+    state:
+      | { status: 'ready'; size: number; layers: number; heads: number; data: Float32Array; ids: number[] }
+      | { status: 'error'; message: string }
+  } | null>(null)
 
   // the model only sees the last block_size tokens, so that is what gets drawn
   const ids = useMemo(() => tokens.map((t) => t.id).slice(-model.config.block_size), [tokens, model])
@@ -260,23 +264,23 @@ export function AttentionView({ model, tokens, running }: ViewProps) {
 
   // ask the model for its attention maps once the text has stopped changing
   useEffect(() => {
-    if (!getAttention || running || ids.length < 2) {
-      setState({ status: 'idle' })
-      return
-    }
+    if (!getAttention || running || ids.length < 2) return
     let cancelled = false
-    setState({ status: 'loading' })
     getAttention(ids)
       .then((a) => {
-        if (!cancelled) setState({ status: 'ready', ...a, ids })
+        if (!cancelled) setAnswer({ ids, getAttention, state: { status: 'ready', ...a, ids } })
       })
       .catch((err: unknown) => {
-        if (!cancelled) setState({ status: 'error', message: err instanceof Error ? err.message : String(err) })
+        if (!cancelled) setAnswer({ ids, getAttention, state: { status: 'error', message: err instanceof Error ? err.message : String(err) } })
       })
     return () => {
       cancelled = true
     }
   }, [getAttention, ids, running])
+
+  // use the answer only when it matches the text on screen, otherwise show the loading skeleton
+  const fresh = answer && answer.ids === ids && answer.getAttention === getAttention ? answer.state : null
+  const state = fresh ?? { status: 'loading' as const }
 
   if (!getAttention) {
     return <p className="text-muted">This model was exported without attention maps, so there is nothing to show here.</p>

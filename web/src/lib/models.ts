@@ -4,7 +4,7 @@ import { OnnxGenerator, type OnnxOptions } from '../generator/onnx'
 import type { LoadProgress, TextGenerator } from '../generator/types'
 import { BPETokenizer, type TokenizerData } from '../tokenizer/tokenizer'
 import { loadConfig, modelUrl } from './manifest'
-import type { ManifestEntry, ModelConfig } from './types'
+import type { ManifestEntry, ModelConfig, ModelFile } from './types'
 
 // everything the ui needs to use one model
 export interface LoadedModel {
@@ -63,6 +63,29 @@ function optionsFromUrl(): OnnxOptions {
   }
 }
 
+// true when this browser can actually hand us a gpu (same check the worker runs)
+async function hasWebGPU(): Promise<boolean> {
+  const gpu = (navigator as Navigator & { gpu?: { requestAdapter(): Promise<unknown> } }).gpu
+  if (!gpu) return false
+  try {
+    return (await gpu.requestAdapter()) !== null
+  } catch {
+    return false
+  }
+}
+
+// the file the worker will try first, so the size can be shown before the download starts
+async function plannedFile(config: ModelConfig, options: OnnxOptions): Promise<ModelFile | undefined> {
+  // gpu with full precision when we can, same order as the worker
+  const gpuOk = options.forceBackend !== 'wasm' && (await hasWebGPU())
+  if (gpuOk && config.files.fp32) return config.files.fp32
+  if (options.forceBackend !== 'webgpu') {
+    const cpuPrecision = options.forcePrecision ?? (config.files.int8 ? 'int8' : 'fp32')
+    return config.files[cpuPrecision]
+  }
+  return undefined
+}
+
 async function loadReal(entry: ManifestEntry, onProgress?: (p: LoadProgress) => void): Promise<LoadedModel> {
   const base = modelUrl(entry)
   // config and tokenizer are small, grab them together
@@ -73,8 +96,20 @@ async function loadReal(entry: ManifestEntry, onProgress?: (p: LoadProgress) => 
       return res.json() as Promise<TokenizerData>
     }),
   ])
-  const generator = new OnnxGenerator(base, config, optionsFromUrl())
-  await generator.load(onProgress)
+  const options = optionsFromUrl()
+  const generator = new OnnxGenerator(base, config, options)
+  // the adapter check runs next to the load, so the download still starts on time
+  const planned = plannedFile(config, options)
+  let started = false
+  const load = generator.load((p) => {
+    started = true
+    onProgress?.(p)
+  })
+  // show the size from config.json before any bytes move, unless real progress already arrived
+  planned.then((file) => {
+    if (!started) onProgress?.({ stage: 'download', loaded: 0, total: file?.bytes ?? 0 })
+  })
+  await load
   return { entry, config, tokenizer: new BPETokenizer(tokenizerData), generator }
 }
 
