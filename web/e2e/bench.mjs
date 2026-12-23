@@ -8,7 +8,8 @@ const [mode = 'speed', backend = 'webgpu', model = 'recipes', runs = '5'] = proc
 const load = () => os.loadavg()[0].toFixed(1)
 
 // its own little server, so nothing has to be running already
-const server = await createServer({ server: { port: 5199, host: '127.0.0.1' }, logLevel: 'error' })
+// the runtime is prepared up front, or vite finds it late and reloads the page in the middle of a run
+const server = await createServer({ optimizeDeps: { include: ['onnxruntime-web/webgpu'] }, server: { port: 5199, host: '127.0.0.1' }, logLevel: 'error' })
 await server.listen()
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu'] })
 const page = await browser.newPage()

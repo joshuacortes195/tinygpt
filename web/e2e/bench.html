@@ -57,6 +57,8 @@
   // the biggest difference between two sets of attention maps
   window.compareAttention = async (a, b, ids) => {
     const [x, y] = [await open[a].attention(ids), await open[b].attention(ids)]
+    // the first token can only look at itself, so an empty map can't pass as a match
+    if (x.data.length !== y.data.length || Math.abs(y.data[0] - 1) > 1e-3) throw new Error('the attention maps are empty')
     return x.data.reduce((most, v, i) => Math.max(most, Math.abs(v - y.data[i])), 0)
   }
   // one real run with the site's own prompt and settings, in the shape lib/saved.ts reads

@@ -16,7 +16,8 @@
         "Banana Bread",
         "Pizza"
       ],
-      "format": "recipe"
+      "format": "recipe",
+      "saved_run": "saved/recipes.json"
     },
     {
       "id": "recipes-small",
@@ -29,7 +30,8 @@
         "Banana Bread",
         "Pizza"
       ],
-      "format": "recipe"
+      "format": "recipe",
+      "saved_run": "saved/recipes-small.json"
     }
   ]
 }

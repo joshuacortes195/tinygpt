@@ -55,6 +55,7 @@ export function TryIt({ models, selectedId, onSelect }: Props) {
   const { output, phase, busy, stats, error, run, stop } = useGeneration(entry)
   const saved = useSavedRun(entry)
   const writing = phase === 'writing'
+  const written = (output?.tokens.filter((t) => !t.fromPrompt).length ?? 0) / settings.maxTokens
   // your own text when there is some, the saved example until then
   const shown = output ?? saved ?? null
   // the button and the shortcut both wait until the download size is known
@@ -122,7 +123,7 @@ export function TryIt({ models, selectedId, onSelect }: Props) {
             />
             <div className="flex flex-wrap items-center gap-2">
               {/* the button fills while it works, tap it again to stop */}
-              <RunButton label="Generate" states={[state]} busy={busy} className="min-w-32" />
+              <RunButton label="Generate" states={[state]} busy={busy} written={written} className="min-w-32" />
               {/* one tap starting points, labelled by their first line */}
               <div className="flex flex-wrap gap-2" aria-label="Example prompts">
                 {examples.map((example) => (

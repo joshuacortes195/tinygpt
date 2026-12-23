@@ -1,4 +1,4 @@
-// opens the site in a real chrome, generates a story and clicks through every view
+// opens the site in a real chrome, checks nothing big downloads on its own, writes a recipe and clicks through every view
 // usage: npm run e2e -- https://joshuacortes195.github.io/tinygpt/
 import { chromium } from 'playwright-core'
 
@@ -18,17 +18,21 @@ async function check(label, viewport) {
   })
   page.on('pageerror', (e) => problems.push(`${label}: ${e.message}`))
 
-  // wait for the model to download and start
-  await page.goto(base)
-  const generate = page.getByRole('button', { name: 'Generate' })
-  await generate.waitFor()
-  await page.waitForFunction(
-    () => [...document.querySelectorAll('button')].some((b) => b.textContent.includes('Generate') && !b.disabled),
-    null,
-    { timeout: 180000 },
-  )
+  // everything the page asks for that belongs to a model or its runtime
+  const big = []
+  page.on('request', (r) => {
+    if (/\.onnx|\.wasm/.test(r.url())) big.push(r.url())
+  })
 
-  // write a story and wait for the speed line that shows up when it is done
+  // the page opens on a saved example with the size on the button, and downloads nothing big
+  await page.goto(base)
+  const generate = page.getByRole('button', { name: /Generate \(\d+ MB download\)/ })
+  await generate.waitFor()
+  await page.getByText('A saved example this model wrote earlier').waitFor()
+  await page.waitForLoadState('networkidle')
+  if (big.length) problems.push(`${label}: downloaded without asking: ${big.join(', ')}`)
+
+  // download the model, write a recipe and wait for the speed line that shows up when it is done
   await generate.click()
   const stats = page.locator('section[aria-label="Output"] > p.num')
   await stats.waitFor({ timeout: 300000 })
@@ -41,6 +45,14 @@ async function check(label, viewport) {
   await page.getByText('Top guesses for token 1').waitFor({ timeout: 5000 })
   await page.getByRole('tab', { name: 'Attention' }).click()
   await page.getByRole('group', { name: 'Layer' }).waitFor({ timeout: 30000 })
+
+  // a second visit already has the model, so there is no size on the button and no model request
+  big.length = 0
+  await page.goto(base)
+  await page.reload()
+  await page.getByRole('button', { name: 'Generate', exact: true }).click()
+  await stats.waitFor({ timeout: 300000 })
+  if (big.some((url) => url.includes('.onnx'))) problems.push(`${label}: the model was downloaded twice`)
 
   // the other pages load and nothing scrolls sideways
   for (const hash of ['#/compare', '#/build']) {

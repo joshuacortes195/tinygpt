@@ -4,7 +4,7 @@ A GPT-style language model I built from scratch: my own tokenizer, my own transf
 
 **Try it: https://joshuacortes195.github.io/tinygpt/**
 
-The demo downloads about 110 MB of model the first time you run it.
+The page opens on a saved example. Nothing big is downloaded until you press Generate, and the button says how much it will be (110 MB with a GPU, 28 MB without one). After that the model stays on your device.
 
 ![Demo of the site](docs/demo.gif)
 
@@ -34,7 +34,7 @@ text ──> BPE tokenizer ──> token + position embeddings
 - **Model:** decoder-only transformer with hand-written multi-head causal self-attention, pre-LayerNorm blocks, GELU MLPs and tied input/output embeddings. No `nn.Transformer`, no `nn.MultiheadAttention`, no Hugging Face.
 - **Training:** AdamW, cosine schedule with warmup, gradient clipping, mixed precision on CUDA, and checkpoints that resume bit-for-bit.
 - **Data:** recipes from [RecipeNLG](https://recipenlg.cs.put.poznan.pl/), about 329M tokens, each one a title, an ingredient list and directions. The dataset is for non-commercial research and education use, which is what this project is.
-- **Browser:** the model is exported to ONNX and run with ONNX Runtime Web in a Web Worker. WebGPU when the browser has it, WebAssembly otherwise.
+- **Browser:** the model is exported to ONNX and run with ONNX Runtime Web in a Web Worker. WebGPU when the browser has it, WebAssembly otherwise. A KV cache keeps each step from redoing the ones before it.
 
 | Model | Parameters | Layers / heads / width | Context | Val loss | Training time |
 | --- | --- | --- | --- | --- | --- |
@@ -46,6 +46,35 @@ Both were trained on one RTX 3060. In Chrome, the 27M model writes about 75 toke
 **Earlier versions.** I first trained the same code on TinyStories (short children's stories) and, as a side experiment, fine-tuned SmolLM2-135M on those stories with my own LoRA code. Those models are no longer on the site, but the code, configs and results are still here and written up in [LEARNING.md](LEARNING.md).
 
 More detail on every part, with the reasoning behind it, is in [LEARNING.md](LEARNING.md).
+
+## The KV cache
+
+The model writes one token at a time. It used to read the whole text again for every new token, so it got slower as the recipe got longer. But a token only ever looks back, so what the model worked out about the earlier tokens never changes. Now it keeps that work (the keys and values of every layer) and each step only runs the newest token. The text comes out the same.
+
+On WebGPU the cache stays on the graphics card between steps. On WebAssembly it is handed back in from memory. The model file is the same size as before.
+
+Tokens per second for the 27M model in Chrome on my laptop, a 2018 MacBook Pro with integrated Intel graphics. Median of 5 runs, old and new taking turns, with the slowest and fastest run in brackets. Other programs were running at the time.
+
+| | WebGPU before | WebGPU now | WebAssembly before | WebAssembly now |
+| --- | --- | --- | --- | --- |
+| Short text (8 to 48 tokens) | 12.9 (9.4 to 13.1) | 13.9 (11.0 to 15.3) | 22.7 (21.8 to 22.9) | 78.8 (76.0 to 81.3) |
+| Long text (208 to 248 tokens) | 4.9 (4.8 to 5.0) | 13.8 (12.9 to 14.1) | 3.0 (3.0 to 3.0) | 57.8 (55.1 to 59.3) |
+| A whole 200 token recipe | 8.1 (7.7 to 8.2) | 14.4 (12.3 to 14.6) | 6.5 (6.5 to 6.6) | 68.8 (67.8 to 69.9) |
+| Past 256 tokens | 5.8 (4.5 to 5.9) | 5.8 (5.5 to 5.9) | 2.6 (2.5 to 2.7) | 2.6 (2.5 to 2.7) |
+
+- **It helps most on WebAssembly.** On WebGPU every step has a fixed cost for talking to the graphics card, and the cache can't remove that. On this laptop the CPU is now the faster of the two.
+- **Past 256 tokens nothing changes.** That is the most the model can see. After that the oldest token drops off, every other token moves to a new position, and the saved work is wrong, so it reads the whole window each step like before.
+- **The 75 tokens/sec above is from before the cache**, on a desktop with an RTX 3060. It still has to be measured again there with `npm run bench -- speed webgpu`.
+
+**Is it still the same model?** Every step was compared with a full pass over the whole text, always taking the top guess, up to a full window and 16 tokens past it:
+
+| Where | Steps | Same token | Largest difference in a score |
+| --- | --- | --- | --- |
+| PyTorch against ONNX with the cache, on the CPU | 996 | all | 0.00006 |
+| Chrome on WebGPU, new file against the old one | 1,059 | all | 0.00005 |
+| Chrome on WebAssembly, 8-bit file with and without its cache | 1,059 | all | 0 |
+
+The 8-bit file for WebAssembly is a new one, so it can write different text than the old 8-bit file did. Both are rounded copies of the same model. `npm run bench -- parity webgpu` and `parity wasm` run the last two checks again.
 
 ## Layout
 
@@ -78,6 +107,7 @@ cd web
 npm install
 npm test
 npm run dev
+npm run bench -- speed webgpu    # with the cache against without it, in a real chrome
 ```
 
 No NVIDIA GPU? Install the CPU build instead: `pip install torch --index-url https://download.pytorch.org/whl/cpu`. The smoke config trains on a CPU in a few minutes.
@@ -96,3 +126,5 @@ python scripts/export_onnx.py runs/recipes/ckpt.pt --id recipes --name "Recipes 
 cd ../web
 npm run deploy
 ```
+
+The export writes every model twice: with the KV cache and without. The site uses the cached files and falls back to the plain ones when they are missing. To add the cached files to a model that is already exported, run `python scripts/add_cache.py recipes recipes-small`. It reads the weights out of the ONNX file, so it doesn't need the checkpoint, and it gets the model from the live site if the folder isn't there.

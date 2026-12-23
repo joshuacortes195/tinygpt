@@ -123,7 +123,19 @@ One folder per model, which is all the website needs:
 - Output 1: `logits` for the **last position only**. Generation only ever needs the next token, so the output layer runs on one vector instead of all 256.
 - Output 2: `attention`, shaped (layers, heads, time, time), for the heatmap.
 
-**No KV cache, and what that costs.** Each new token re-runs the model on the whole context. A KV cache would save each layer's keys and values so a new token only costs one position of work. That turns generation from quadratic to linear in sequence length, but it makes the graph much more complicated (every layer needs extra inputs and outputs) and it is harder to check. With a 256-token context the full pass is affordable, so I kept the simple version.
+That is the plain version. There is a second pair of files with a KV cache, below.
+
+**The KV cache** (`model.kv.onnx`, `model.kv.int8.onnx`)
+
+The first version re-ran the model on the whole text for every new token. That is wasted work: a token can only look back, so the keys and values of the tokens before it never change when a new one is added. The cached files take those saved keys and values as inputs (`past_key_0`, `past_value_0` and so on, one pair per layer) and hand back the longer ones (`present_...`). Each step only runs the newest token.
+
+- **One file does every job.** With an empty cache it is a normal full pass, which covers the prompt and the attention view. So the download stays the same size and there is no second copy of the weights.
+- **Attention comes out per layer**, straight from the softmax. The old graph stacked all the maps into one big tensor on every step, even when nobody was looking.
+- **On the GPU the cache never leaves it.** ONNX Runtime Web is told to keep the `present` tensors as GPU buffers (`preferredOutputLocation`) and they go straight in as the next step's `past`. Only the 4,096 scores come back to JavaScript. Those buffers have to be freed by hand, which the runner does after every step.
+- **A full window.** The model has a learned vector for each of its 256 positions. When the text passes 256 tokens the oldest one drops off, every other token moves to a new position, and so every saved key and value is wrong. There is no shortcut that gives the same answer, so from there each step runs the whole window, exactly like before the cache. The site writes 200 tokens by default, so most recipes finish inside the window.
+- **int8 needed a fix.** The normal int8 export measures the range of the numbers on every run. One token alone has a different range than the same token inside the full text, so it got rounded differently, and the cached file wrote different text than the same file without its cache. The cached int8 file has its ranges measured once, on text the model wrote, and stored in the file.
+
+`model_from_onnx` reads the weights back out of a published fp32 file, bit for bit, so the cached files can be made on a machine that never had the checkpoint.
 
 **Parity checks**
 
@@ -138,7 +150,8 @@ Exporting is a translation, so it gets tested like one. The same inputs go throu
 
 - *Why ONNX?* It runs in the browser on WebGPU or WebAssembly with no server, so hosting is free and nothing a visitor types leaves their device.
 - *What is quantization and what does it cost?* Storing each weight in 8 bits instead of 32. The file is about 4x smaller and CPU inference is faster, but the outputs shift a little. I measure the shift instead of assuming it is fine.
-- *What is a KV cache and why skip it?* See above: a speed optimization that trades simplicity for linear-time generation.
+- *What is a KV cache?* Saved keys and values from earlier tokens, so a step only runs the newest token. It costs memory and extra inputs and outputs on the graph, and it stops helping once the window slides, because learned positions shift.
+- *How do you know the cache didn't change the model?* Every step is compared with a full pass: in PyTorch, in ONNX on the CPU, and in Chrome. fp32 has to pick the same token every time.
 - *How do you know the exported model is the same model?* Numeric parity against PyTorch across many sequence lengths, run as a test and again on every real export.
 
 

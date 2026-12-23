@@ -10,7 +10,8 @@ const manifest = JSON.parse(readFileSync(manifestPath, 'utf-8'))
 const entry = manifest.models.find((m) => m.id === model)
 if (!entry) throw new Error(`${model} is not in manifest.json`)
 
-const server = await createServer({ server: { port: 5198, host: '127.0.0.1' }, logLevel: 'error' })
+// the runtime is prepared up front, or vite finds it late and reloads the page in the middle of a run
+const server = await createServer({ optimizeDeps: { include: ['onnxruntime-web/webgpu'] }, server: { port: 5198, host: '127.0.0.1' }, logLevel: 'error' })
 await server.listen()
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu'] })
 try {

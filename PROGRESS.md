@@ -1,6 +1,6 @@
 # Progress
 
-Last updated: 2026-10-08
+Last updated: 2026-12-23
 
 | Phase | What | Status |
 | --- | --- | --- |
@@ -47,7 +47,7 @@ Last updated: 2026-10-08
 Follow TRAINING.md. A run is finished when the last line of `model/runs/<name>/metrics.jsonl` has `"step"` equal to `max_steps` and a `val_loss`. If a run died part way, restart it with `--resume`. Don't run two GPU jobs at once: together they fill the 12 GB of GPU memory and both crawl.
 ## Open items
 
-- **CI workflow is not on GitHub yet.** The saved GitHub login doesn't have the `workflow` permission, so pushing `.github/workflows/ci.yml` is rejected. The file is committed on the local `ci` branch. To turn CI on: run `gh auth refresh -s workflow`, then `git checkout main && git merge ci && git push`.
+- **CI has never run on GitHub.** `.github/workflows/ci.yml` runs the Python and web tests on every push. The saved GitHub login may still be missing the `workflow` permission, which makes GitHub reject the push. `gh auth refresh -s workflow` fixes that.
 - Safari can't be tested from this Windows machine. Chrome and Edge are covered; Safari needs a check on a Mac or iPhone.
 
 ## Recipes models (done)
@@ -59,6 +59,12 @@ The site now only offers the two recipes models. The children's story models and
 - Recipes small (10M): `configs/recipes-small.yaml`, 25,000 steps, 48 min, val loss 1.537.
 - Exported with `--format recipe`, which makes the Try it page lay the writing out like a cookbook page: title, ingredient list, numbered directions.
 - `manifest.json`: default `recipes`, compare pair `recipes-small` and `recipes`.
+
+## KV cache and no surprise download
+
+- The model, the ONNX export and the browser loop have a KV cache. Each model folder holds the cached files next to the plain ones, and the site falls back to the plain ones when the cached ones aren't there.
+- The page opens on a saved example. The model downloads on the first Generate, with the size on the button, and is kept in the browser's cache storage after that.
+- The 75 tokens a second in the README is from before the cache, on the desktop. It needs measuring again there: `cd web && npm run bench -- speed webgpu`.
 
 ## Redesign
 

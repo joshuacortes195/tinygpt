@@ -46,6 +46,9 @@ export function Compare({ models, defaultId, extras, pair }: Props) {
   }))
 
   const busy = left.generation.busy || right.generation.busy
+  // both texts count, so the button is half full when the first one is done
+  const count = (side: typeof left) => side.generation.output?.tokens.filter((t) => !t.fromPrompt).length ?? 0
+  const written = (count(left) + count(right)) / (settings.maxTokens * 2)
   // the same model on both sides only downloads once, so only count it once
   const states = left.id === right.id ? [left.state] : [left.state, right.state]
 
@@ -103,7 +106,7 @@ export function Compare({ models, defaultId, extras, pair }: Props) {
         />
         <div>
           {/* the button fills while both models run, tap it again to stop */}
-          <RunButton label="Run both" states={states} busy={busy} className="min-w-36" />
+          <RunButton label="Run both" states={states} busy={busy} written={written} className="min-w-36" />
         </div>
       </form>
 

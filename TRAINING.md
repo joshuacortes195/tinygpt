@@ -109,8 +109,8 @@ python scripts\export_onnx.py runs\base\ckpt.pt --id base --name "Base (27M)" --
 
 Each command:
 
-- writes `web/public/models/<id>/` with the fp32 and int8 ONNX files, the tokenizer, `config.json` and `metrics.json`,
-- checks the ONNX output against PyTorch and fails loudly if they disagree,
+- writes `web/public/models/<id>/` with the fp32 and int8 ONNX files, each with and without the KV cache, the tokenizer, `config.json` and `metrics.json`,
+- checks the ONNX output against PyTorch and fails loudly if they disagree, including the cached files one token at a time,
 - splits any file over 45 MB into parts (GitHub rejects files over 100 MB),
 - adds the model to `web/public/models/manifest.json`. `--default` makes it the model the site opens with.
 
@@ -124,6 +124,13 @@ npm run deploy
 That builds the site and pushes it to the `gh-pages` branch. GitHub Pages picks it up within a minute or two. No code changes are needed: the site reads everything from the manifest.
 
 To remove a model, delete its folder and its entry in `manifest.json`.
+
+The site opens on a saved example of each model. After training a new one, record it and commit the files in `web/public/saved/`:
+
+```powershell
+cd web
+node e2e/save-example.mjs recipes "Chocolate Chip Cookies"
+```
 
 ## Checklist
 
