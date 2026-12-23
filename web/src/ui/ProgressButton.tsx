@@ -76,7 +76,7 @@ export function ProgressButton({ onRun, pending, children, workingLabel, doneLab
   }, [phase]);
 
   // real progress wins over the creep when it's given
-  const shown = phase === "working" && progress !== undefined ? Math.max(fill, progress) : fill;
+  const shown = phase === "working" && progress !== undefined ? Math.max(0.04, progress) : fill;
 
   // runs the job: fills straight away so it answers inside the doherty threshold, then fills and resets
   async function run() {

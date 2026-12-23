@@ -1,7 +1,7 @@
 import { ArrowClockwiseIcon, WarningIcon } from '@phosphor-icons/react'
 import { useId } from 'react'
-import type { ModelState } from '../hooks/useModel'
-import { formatCount } from '../lib/format'
+import { formatCount, formatMegabytes } from '../lib/format'
+import type { ModelState } from '../lib/models'
 import type { ManifestEntry } from '../lib/types'
 
 const BACKEND_LABEL = { webgpu: 'WebGPU', wasm: 'WebAssembly (CPU)', mock: 'Mock' } as const
@@ -41,6 +41,15 @@ export function ModelPicker({ label = 'Model', models, selectedId, onSelect, sta
         ))}
       </select>
       {selected?.description && <p className="text-sm leading-relaxed text-muted">{selected.description}</p>}
+
+      {/* what pressing the button will cost, before anything is downloaded */}
+      {state.status === 'idle' && (
+        <p className="num text-xs leading-relaxed text-muted">
+          {state.download > 0
+            ? `Not downloaded yet. The first run gets ${formatMegabytes(state.download)} of model and about 7 MB of code to run it, then keeps the model on this device.`
+            : 'Ready to start, nothing big to download.'}
+        </p>
+      )}
 
       {/* download progress */}
       {state.status === 'loading' && <LoadingBar state={state} />}
@@ -95,8 +104,8 @@ function LoadingBar({ state }: { state: Extract<ModelState, { status: 'loading' 
     ? 'Getting ready'
     : p.stage === 'download'
       ? p.total > 0
-        ? `Downloading the model (${Math.round(p.total / 1e6)} MB)`
-        : 'Downloading the model'
+        ? `Getting the model (${formatMegabytes(p.loaded)} of ${formatMegabytes(p.total)})`
+        : 'Getting the model'
       : 'Starting the model'
 
   return (

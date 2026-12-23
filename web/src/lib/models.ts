@@ -1,10 +1,12 @@
 import { EOT } from '../generator/generate'
 import { MockGenerator } from '../generator/mock'
-import { OnnxGenerator, type OnnxOptions } from '../generator/onnx'
+import { OnnxGenerator } from '../generator/onnx'
 import type { LoadProgress, TextGenerator } from '../generator/types'
 import { BPETokenizer, type TokenizerData } from '../tokenizer/tokenizer'
+import { isSaved } from './download'
 import { loadConfig, modelUrl } from './manifest'
-import type { ManifestEntry, ModelConfig, ModelFile } from './types'
+import { fileUrls, hasWebGPU, planAttempts, type LoadOptions } from './plan'
+import type { ManifestEntry, ModelConfig } from './types'
 
 // everything the ui needs to use one model
 export interface LoadedModel {
@@ -52,77 +54,155 @@ function loadMock(): LoadedModel {
   return { entry: MOCK_ENTRY, config, tokenizer, generator: new MockGenerator(257, tokenizer.encode(MOCK_STORY)) }
 }
 
-// ?backend=wasm&precision=fp32 forces a backend, handy for benchmarking
-function optionsFromUrl(): OnnxOptions {
+// ?backend=wasm&precision=fp32&cache=off forces a setup, handy for benchmarking
+function optionsFromUrl(): LoadOptions {
   const params = new URLSearchParams(window.location.search)
   const backend = params.get('backend')
   const precision = params.get('precision')
   return {
     forceBackend: backend === 'webgpu' || backend === 'wasm' ? backend : undefined,
     forcePrecision: precision === 'fp32' || precision === 'int8' ? precision : undefined,
+    noCache: params.get('cache') === 'off',
   }
 }
 
-// true when this browser can actually hand us a gpu (same check the worker runs)
-async function hasWebGPU(): Promise<boolean> {
-  const gpu = (navigator as Navigator & { gpu?: { requestAdapter(): Promise<unknown> } }).gpu
-  if (!gpu) return false
-  try {
-    return (await gpu.requestAdapter()) !== null
-  } catch {
-    return false
-  }
+// the small files behind a model, a few kilobytes that are fine to load up front
+export interface ModelBasics {
+  config: ModelConfig
+  tokenizer: BPETokenizer
 }
 
-// the file the worker will try first, so the size can be shown before the download starts
-async function plannedFile(config: ModelConfig, options: OnnxOptions): Promise<ModelFile | undefined> {
-  // gpu with full precision when we can, same order as the worker
-  const gpuOk = options.forceBackend !== 'wasm' && (await hasWebGPU())
-  if (gpuOk && config.files.fp32) return config.files.fp32
-  if (options.forceBackend !== 'webgpu') {
-    const cpuPrecision = options.forcePrecision ?? (config.files.int8 ? 'int8' : 'fp32')
-    return config.files[cpuPrecision]
-  }
-  return undefined
-}
+const basics = new Map<string, Promise<ModelBasics>>()
 
-async function loadReal(entry: ManifestEntry, onProgress?: (p: LoadProgress) => void): Promise<LoadedModel> {
-  const base = modelUrl(entry)
-  // config and tokenizer are small, grab them together
-  const [config, tokenizerData] = await Promise.all([
-    loadConfig(entry),
-    fetch(new URL('tokenizer.json', base).href).then((res) => {
-      if (!res.ok) throw new Error(`Could not load the tokenizer (${res.status})`)
-      return res.json() as Promise<TokenizerData>
-    }),
-  ])
-  const options = optionsFromUrl()
-  const generator = new OnnxGenerator(base, config, options)
-  // the adapter check runs next to the load, so the download still starts on time
-  const planned = plannedFile(config, options)
-  let started = false
-  const load = generator.load((p) => {
-    started = true
-    onProgress?.(p)
-  })
-  // show the size from config.json before any bytes move, unless real progress already arrived
-  planned.then((file) => {
-    if (!started) onProgress?.({ stage: 'download', loaded: 0, total: file?.bytes ?? 0 })
-  })
-  await load
-  return { entry, config, tokenizer: new BPETokenizer(tokenizerData), generator }
-}
-
-// models stay loaded while you move between pages
-const cache = new Map<string, Promise<LoadedModel>>()
-
-export function getModel(entry: ManifestEntry, onProgress?: (p: LoadProgress) => void): Promise<LoadedModel> {
-  let promise = cache.get(entry.id)
+export function loadBasics(entry: ManifestEntry): Promise<ModelBasics> {
+  let promise = basics.get(entry.id)
   if (!promise) {
-    promise = entry.id === MOCK_ENTRY.id ? Promise.resolve().then(loadMock) : loadReal(entry, onProgress)
+    promise = Promise.all([
+      loadConfig(entry),
+      fetch(new URL('tokenizer.json', modelUrl(entry)).href).then((res) => {
+        if (!res.ok) throw new Error(`Could not load the tokenizer (${res.status})`)
+        return res.json() as Promise<TokenizerData>
+      }),
+    ]).then(([config, data]) => ({ config, tokenizer: new BPETokenizer(data) }))
     // a failed load should be retryable, so don't keep it
-    promise.catch(() => cache.delete(entry.id))
-    cache.set(entry.id, promise)
+    promise.catch(() => basics.delete(entry.id))
+    basics.set(entry.id, promise)
   }
   return promise
+}
+
+export type ModelState =
+  // reading the small files, nothing big has moved
+  | { status: 'preparing' }
+  // waiting for the visitor. download is what pressing the button will cost, 0 when it's already on this device
+  | { status: 'idle'; download: number }
+  | { status: 'loading'; progress: LoadProgress | null }
+  | { status: 'ready'; model: LoadedModel }
+  | { status: 'error'; message: string }
+
+const PREPARING: ModelState = { status: 'preparing' }
+
+// one slot per model, shared by every page so a model only ever loads once
+interface Slot {
+  state: ModelState
+  loading: Promise<LoadedModel> | null
+  generator: TextGenerator | null
+}
+const slots = new Map<string, Slot>()
+const listeners = new Set<() => void>()
+
+function slotFor(id: string): Slot {
+  let slot = slots.get(id)
+  if (!slot) slots.set(id, (slot = { state: PREPARING, loading: null, generator: null }))
+  return slot
+}
+
+function setState(slot: Slot, state: ModelState) {
+  slot.state = state
+  listeners.forEach((listener) => listener())
+}
+
+// lets a component redraw when any model moves along
+export function subscribe(listener: () => void): () => void {
+  listeners.add(listener)
+  return () => listeners.delete(listener)
+}
+
+export const getState = (id: string): ModelState => slots.get(id)?.state ?? PREPARING
+
+const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err))
+
+// what the first press of the button downloads, in bytes
+async function downloadSize(entry: ManifestEntry, config: ModelConfig): Promise<number> {
+  const file = planAttempts(config, optionsFromUrl(), await hasWebGPU())[0]?.files[0]
+  if (!file) return 0
+  return (await isSaved(fileUrls(file, modelUrl(entry)), file)) ? 0 : file.bytes
+}
+
+// reads the small files and works out the download size, the model itself stays on the server
+export async function prepareModel(entry: ManifestEntry): Promise<void> {
+  const slot = slotFor(entry.id)
+  if (slot.state.status !== 'preparing') return
+  try {
+    const download = entry.id === MOCK_ENTRY.id ? 0 : await downloadSize(entry, (await loadBasics(entry)).config)
+    // pressing the button early can beat us here
+    if (slot.state.status === 'preparing') setState(slot, { status: 'idle', download })
+  } catch (err) {
+    if (slot.state.status === 'preparing') setState(slot, { status: 'error', message: errorText(err) })
+  }
+}
+
+// downloads and starts a model, or hands back the one that is already running
+export function startModel(entry: ManifestEntry): Promise<LoadedModel> {
+  const slot = slotFor(entry.id)
+  if (slot.loading) return slot.loading
+  setState(slot, { status: 'loading', progress: null })
+
+  // false once the visitor stopped it or it failed
+  const wanted = () => slot.loading === loading
+  const loading: Promise<LoadedModel> = (async () => {
+    if (entry.id === MOCK_ENTRY.id) return loadMock()
+    const { config, tokenizer } = await loadBasics(entry)
+    // stopped before the download even began
+    if (!wanted()) throw new Error('Stopped.')
+    const generator = new OnnxGenerator(modelUrl(entry), config, optionsFromUrl())
+    slot.generator = generator
+    await generator.load((progress) => {
+      if (wanted()) setState(slot, { status: 'loading', progress })
+    })
+    return { entry, config, tokenizer, generator }
+  })()
+  slot.loading = loading
+
+  loading.then(
+    (model) => {
+      if (wanted()) setState(slot, { status: 'ready', model })
+    },
+    (err: unknown) => {
+      if (!wanted()) return
+      // a failed load should be retryable, so clear it out
+      slot.generator?.dispose()
+      slot.generator = null
+      slot.loading = null
+      setState(slot, { status: 'error', message: errorText(err) })
+    },
+  )
+  return loading
+}
+
+// clears an error so the button is ready for another go
+export function retryModel(entry: ManifestEntry) {
+  setState(slotFor(entry.id), PREPARING)
+  void prepareModel(entry)
+}
+
+// stops a download that is still going, finished parts stay saved for next time
+export function cancelLoad(entry: ManifestEntry) {
+  const slot = slotFor(entry.id)
+  if (slot.state.status !== 'loading') return
+  slot.loading = null
+  slot.generator?.dispose()
+  slot.generator = null
+  setState(slot, PREPARING)
+  void prepareModel(entry)
 }

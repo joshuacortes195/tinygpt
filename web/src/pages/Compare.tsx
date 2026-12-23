@@ -1,15 +1,15 @@
-import { PlayIcon, StopIcon } from '@phosphor-icons/react'
 import { useId, useMemo, useState } from 'react'
 import { BigModelPanel } from '../bigmodel/BigModelPanel'
 import { ModelPicker } from '../components/ModelPicker'
 import { TextView } from '../components/OutputViews'
+import { RunButton } from '../components/RunButton'
 import { SettingsPanel } from '../components/SettingsPanel'
 import { useGeneration } from '../hooks/useGeneration'
 import { useModel } from '../hooks/useModel'
 import { formatCount } from '../lib/format'
+import { retryModel } from '../lib/models'
 import { preparePrompt, startSettings } from '../lib/recipePrompt'
 import type { ExtraEntry, ManifestEntry, SamplingSettings } from '../lib/types'
-import { ProgressButton } from '../ui'
 
 interface Props {
   models: ManifestEntry[]
@@ -22,12 +22,10 @@ interface Props {
 // one side of the comparison: its own model, its own output
 function useSide(models: ManifestEntry[], initialId: string) {
   const [id, setId] = useState(initialId)
-  const [retry, setRetry] = useState(0)
   const entry = useMemo(() => models.find((m) => m.id === id) ?? null, [models, id])
-  const state = useModel(entry, retry)
-  const model = state.status === 'ready' ? state.model : null
-  const generation = useGeneration(model)
-  return { id, setId, state, model, generation, retry: () => setRetry((n) => n + 1) }
+  const state = useModel(entry)
+  const generation = useGeneration(entry)
+  return { id, setId, state, generation, retry: () => entry && retryModel(entry) }
 }
 
 export function Compare({ models, defaultId, extras, pair }: Props) {
@@ -47,15 +45,16 @@ export function Compare({ models, defaultId, extras, pair }: Props) {
     maxTokens: 120,
   }))
 
-  const running = left.generation.running || right.generation.running
-  const ready = left.model !== null && right.model !== null
+  const busy = left.generation.busy || right.generation.busy
+  // the same model on both sides only downloads once, so only count it once
+  const states = left.id === right.id ? [left.state] : [left.state, right.state]
 
   // one after the other, so each model gets the whole machine and the speeds are fair
   async function runBoth() {
     // each side gets the prompt tidied up for its own model
     const entryFor = (id: string) => models.find((m) => m.id === id)
     const first = await left.generation.run(preparePrompt(prompt, entryFor(left.id)), settings)
-    if (first?.stopped === 'abort') return
+    if (first === 'stopped') return
     await right.generation.run(preparePrompt(prompt, entryFor(right.id)), settings)
   }
 
@@ -82,7 +81,7 @@ export function Compare({ models, defaultId, extras, pair }: Props) {
         className="cell grid gap-3 border-b border-border"
         onSubmit={(e) => {
           e.preventDefault()
-          if (running) stopBoth()
+          if (busy) stopBoth()
           else void runBoth()
         }}
       >
@@ -92,7 +91,7 @@ export function Compare({ models, defaultId, extras, pair }: Props) {
           </label>
           {/* sets expectations before anyone reads a recipe */}
           <p className="text-[0.8125rem] leading-snug text-muted">
-            This LLM is still under development and training, so recipes may seem off or incorrect.
+            These are small models, so recipes can be wrong.
           </p>
         </div>
         <textarea
@@ -104,31 +103,14 @@ export function Compare({ models, defaultId, extras, pair }: Props) {
         />
         <div>
           {/* the button fills while both models run, tap it again to stop */}
-          <ProgressButton
-            type="submit"
-            data-magnetic
-            className={`btn ${running ? '' : 'btn-primary'} min-w-36`}
-            disabled={!ready}
-            pending={running}
-            workingLabel={
-              <span className="inline-flex items-center gap-2 whitespace-nowrap">
-                <StopIcon size={16} weight="fill" />
-                Stop
-              </span>
-            }
-          >
-            <span className="inline-flex items-center gap-2 whitespace-nowrap">
-              <PlayIcon size={16} weight="fill" />
-              Run both
-            </span>
-          </ProgressButton>
+          <RunButton label="Run both" states={states} busy={busy} className="min-w-36" />
         </div>
       </form>
 
       {/* the two outputs, side by side on wide screens and stacked on phones */}
       <div className="grid md:grid-cols-2">
-        <Side title="Model A" models={models} side={left} disabled={running} />
-        <Side title="Model B" models={models} side={right} disabled={running} divided />
+        <Side title="Model A" models={models} side={left} disabled={busy} />
+        <Side title="Model B" models={models} side={right} disabled={busy} divided />
       </div>
 
       {/* optional bigger models, each behind its own download button */}
@@ -139,7 +121,7 @@ export function Compare({ models, defaultId, extras, pair }: Props) {
       <details className="cell border-t border-border">
         <summary className="eyebrow cursor-pointer py-2">Sampling settings</summary>
         <div className="mt-4 max-w-sm">
-          <SettingsPanel settings={settings} onChange={setSettings} disabled={running} />
+          <SettingsPanel settings={settings} onChange={setSettings} disabled={busy} />
         </div>
       </details>
       </div>
@@ -160,7 +142,8 @@ function Side({
   disabled: boolean
   divided?: boolean
 }) {
-  const { model, generation } = side
+  const { state, generation } = side
+  const { output, stats } = generation
   return (
     <section
       // a line between the two sides: above when stacked, to the left when side by side
@@ -183,27 +166,29 @@ function Side({
             {generation.error}
           </p>
         )}
-        {model && generation.tokens.length > 0 ? (
-          <TextView model={model} tokens={generation.tokens} running={generation.running} />
+        {output ? (
+          <TextView {...output} running={generation.phase === 'writing'} />
         ) : (
-          <p className="text-muted">{model ? 'Output shows up here.' : 'Waiting for the model to load.'}</p>
+          <p className="text-muted">
+            {state.status === 'loading' ? 'Waiting for the model to load.' : 'Press Run both and the writing shows up here.'}
+          </p>
         )}
       </div>
 
       {/* speed and size, so the tradeoff is visible */}
-      {model && generation.stats && (
+      {output && stats && (
         <dl className="num grid grid-cols-3 gap-3 border-t border-border pt-4 text-[0.8125rem]">
           <div>
             <dt className="text-xs text-muted">Speed</dt>
-            <dd className="text-accent">{generation.stats.tokensPerSecond.toFixed(1)} tok/s</dd>
+            <dd className="text-accent">{stats.tokensPerSecond.toFixed(1)} tok/s</dd>
           </div>
           <div>
             <dt className="text-xs text-muted">Tokens</dt>
-            <dd>{generation.stats.tokens}</dd>
+            <dd>{stats.tokens}</dd>
           </div>
           <div>
             <dt className="text-xs text-muted">Parameters</dt>
-            <dd>{model.config.params ? formatCount(model.config.params) : 'n/a'}</dd>
+            <dd>{output.model.config.params ? formatCount(output.model.config.params) : 'n/a'}</dd>
           </div>
         </dl>
       )}

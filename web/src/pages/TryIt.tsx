@@ -1,13 +1,15 @@
-import { PlayIcon, StopIcon } from '@phosphor-icons/react'
 import { useId, useMemo, useRef, useState } from 'react'
 import { ModelPicker } from '../components/ModelPicker'
 import { AttentionView, ProbabilityView, TextView, TokenView } from '../components/OutputViews'
+import { RunButton } from '../components/RunButton'
 import { SettingsPanel } from '../components/SettingsPanel'
 import { useGeneration } from '../hooks/useGeneration'
 import { useModel } from '../hooks/useModel'
+import { useSavedRun } from '../hooks/useSavedRun'
+import { retryModel } from '../lib/models'
 import { preparePrompt, startSettings } from '../lib/recipePrompt'
 import type { ManifestEntry, SamplingSettings } from '../lib/types'
-import { GlidePill, ProgressButton, SkeletonSwap } from '../ui'
+import { GlidePill, SkeletonSwap } from '../ui'
 
 // starting prompts for models that don't bring their own
 const EXAMPLES = ['Chocolate Chip Cookies', 'Chicken Noodle Soup', 'Banana Bread', 'Garlic Butter Pasta']
@@ -46,15 +48,17 @@ export function TryIt({ models, selectedId, onSelect }: Props) {
   const [typed, setTyped] = useState(false)
   const [settings, setSettings] = useState<SamplingSettings>(() => startSettings(entry))
   const [view, setView] = useState<ViewId>('text')
-  const [retry, setRetry] = useState(0)
   // the row of output tabs, the glide pill slides under the open one
   const tabs = useRef<HTMLDivElement>(null)
 
-  const state = useModel(entry, retry)
-  const model = state.status === 'ready' ? state.model : null
-  const { tokens, running, stats, error, run, stop } = useGeneration(model)
-
-  const hasOutput = tokens.length > 0
+  const state = useModel(entry)
+  const { output, phase, busy, stats, error, run, stop } = useGeneration(entry)
+  const saved = useSavedRun(entry)
+  const writing = phase === 'writing'
+  // your own text when there is some, the saved example until then
+  const shown = output ?? saved ?? null
+  // the button and the shortcut both wait until the download size is known
+  const canRun = state.status !== 'preparing' && state.status !== 'error'
   // recipe models take the name of a dish instead of free text
   const isRecipe = entry?.format === 'recipe'
 
@@ -73,8 +77,8 @@ export function TryIt({ models, selectedId, onSelect }: Props) {
           A GPT I built from scratch, and taught to write recipes.
         </h1>
         <p className="mt-4 max-w-[58ch] leading-relaxed text-muted">
-          My own tokenizer, transformer and training loop. Nothing is sent to a server: the model downloads once
-          and runs on your device. Give it the name of a dish and watch it write, then look inside.
+          My own tokenizer, transformer and training loop. Nothing is sent to a server: the model downloads
+          the first time you press Generate and runs on your device. Give it the name of a dish and watch it write, then look inside.
         </p>
       </div>
 
@@ -85,7 +89,7 @@ export function TryIt({ models, selectedId, onSelect }: Props) {
             className="cell grid gap-3 border-b border-border"
             onSubmit={(e) => {
               e.preventDefault()
-              if (running) stop()
+              if (busy) stop()
               else void run(preparePrompt(prompt, entry), settings)
             }}
           >
@@ -95,7 +99,7 @@ export function TryIt({ models, selectedId, onSelect }: Props) {
               </label>
               {/* sets expectations before anyone reads a recipe */}
               <p className="text-[0.8125rem] leading-snug text-muted">
-                This LLM is still under development and training, so recipes may seem off or incorrect.
+                This is a small model, so recipes can be wrong.
               </p>
             </div>
             <textarea
@@ -110,32 +114,15 @@ export function TryIt({ models, selectedId, onSelect }: Props) {
               }}
               // ctrl+enter or cmd+enter runs it without leaving the keyboard
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && model && !running) {
+                if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && canRun && !busy) {
                   e.preventDefault()
                   void run(preparePrompt(prompt, entry), settings)
                 }
               }}
             />
             <div className="flex flex-wrap items-center gap-2">
-              {/* the button fills while the text is written, tap it again to stop */}
-              <ProgressButton
-                type="submit"
-                data-magnetic
-                className={`btn ${running ? '' : 'btn-primary'} min-w-32`}
-                disabled={!model}
-                pending={running}
-                workingLabel={
-                  <span className="inline-flex items-center gap-2 whitespace-nowrap">
-                    <StopIcon size={16} weight="fill" />
-                    Stop
-                  </span>
-                }
-              >
-                <span className="inline-flex items-center gap-2 whitespace-nowrap">
-                  <PlayIcon size={16} weight="fill" />
-                  Generate
-                </span>
-              </ProgressButton>
+              {/* the button fills while it works, tap it again to stop */}
+              <RunButton label="Generate" states={[state]} busy={busy} className="min-w-32" />
               {/* one tap starting points, labelled by their first line */}
               <div className="flex flex-wrap gap-2" aria-label="Example prompts">
                 {examples.map((example) => (
@@ -184,34 +171,33 @@ export function TryIt({ models, selectedId, onSelect }: Props) {
                   Something went wrong while generating: {error}
                 </p>
               )}
-              {/* the output shows a skeleton while the model loads, then hands off to the text */}
+              {/* says the text below is an example, until you write your own */}
+              {!output && saved && (
+                <p className="mb-5 text-sm leading-relaxed text-muted">
+                  A saved example this model wrote earlier. {state.status === 'loading' ? 'Yours starts as soon as the model is ready.' : 'Press Generate to write your own.'}
+                </p>
+              )}
+              {/* a skeleton for the moment before the example arrives, then the text */}
               <SkeletonSwap
-                loading={!model && state.status !== 'error'}
+                loading={!shown && saved === undefined}
                 skeleton={
-                  <div className="grid gap-3" aria-label="Loading the model">
+                  <div className="grid gap-3" aria-label="Loading the example">
                     <div className="skeleton h-5 w-11/12" />
                     <div className="skeleton h-5 w-4/5" />
                     <div className="skeleton h-5 w-2/3" />
                   </div>
                 }
               >
-              {!model && state.status === 'error' && (
-                <p className="text-muted">The model did not load. Check the message next to the model picker.</p>
-              )}
-              {model && !hasOutput && (
-                <p className="max-w-[52ch] leading-relaxed text-muted">
-                  Press Generate and the text shows up here one token at a time. Then use the tabs above to look
-                  inside the model.
-                </p>
-              )}
-              {model && hasOutput && view === 'text' && <TextView model={model} tokens={tokens} running={running} />}
-              {model && hasOutput && view === 'tokens' && <TokenView model={model} tokens={tokens} running={running} />}
-              {model && hasOutput && view === 'probabilities' && (
-                <ProbabilityView model={model} tokens={tokens} running={running} />
-              )}
-              {model && hasOutput && view === 'attention' && (
-                <AttentionView model={model} tokens={tokens} running={running} />
-              )}
+                {!shown && (
+                  <p className="max-w-[52ch] leading-relaxed text-muted">
+                    Press Generate and the text shows up here one token at a time. Then use the tabs above to look
+                    inside the model.
+                  </p>
+                )}
+                {shown && view === 'text' && <TextView {...shown} running={writing} />}
+                {shown && view === 'tokens' && <TokenView {...shown} running={writing} />}
+                {shown && view === 'probabilities' && <ProbabilityView {...shown} running={writing} />}
+                {shown && view === 'attention' && <AttentionView {...shown} running={writing} />}
               </SkeletonSwap>
             </div>
 
@@ -232,12 +218,12 @@ export function TryIt({ models, selectedId, onSelect }: Props) {
             selectedId={selectedId}
             onSelect={pickModel}
             state={state}
-            onRetry={() => setRetry((n) => n + 1)}
-            disabled={running}
+            onRetry={() => entry && retryModel(entry)}
+            disabled={busy}
           />
           <div className="border-t border-border pt-6">
             <h2 className="eyebrow mb-5">Sampling</h2>
-            <SettingsPanel settings={settings} onChange={setSettings} disabled={running} />
+            <SettingsPanel settings={settings} onChange={setSettings} disabled={busy} />
           </div>
         </aside>
       </div>

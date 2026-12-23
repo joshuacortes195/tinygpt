@@ -10,6 +10,8 @@ export interface LoadProgress {
 export interface GeneratorInfo {
   backend: Backend
   precision: Precision
+  // true when the model keeps its work between steps instead of starting over
+  cached?: boolean
 }
 
 // anything that can turn token ids into scores for the next token

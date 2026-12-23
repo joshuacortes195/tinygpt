@@ -1,11 +1,7 @@
+import type { LoadOptions } from '../lib/plan'
 import type { AttentionData, ModelConfig } from '../lib/types'
 import type { WorkerRequest, WorkerResponse } from './messages'
 import type { GeneratorInfo, LoadProgress, TextGenerator } from './types'
-
-export interface OnnxOptions {
-  forceBackend?: 'webgpu' | 'wasm'
-  forcePrecision?: 'fp32' | 'int8'
-}
 
 type Pending = {
   resolve: (value: WorkerResponse) => void
@@ -21,9 +17,9 @@ export class OnnxGenerator implements TextGenerator {
   private nextId = 1
   private modelUrl: string
   private config: ModelConfig
-  private options: OnnxOptions
+  private options: LoadOptions
 
-  constructor(modelUrl: string, config: ModelConfig, options: OnnxOptions = {}) {
+  constructor(modelUrl: string, config: ModelConfig, options: LoadOptions = {}) {
     this.modelUrl = modelUrl
     this.config = config
     this.options = options
@@ -68,29 +64,33 @@ export class OnnxGenerator implements TextGenerator {
         type: 'load',
         requestId: this.nextId++,
         modelUrl: this.modelUrl,
-        files: this.config.files,
-        ...this.options,
+        config: this.config,
+        options: this.options,
       },
       onProgress,
     )
-    if (response.type === 'loaded') this.info = { backend: response.backend, precision: response.precision }
+    if (response.type === 'loaded') {
+      this.info = { backend: response.backend, precision: response.precision, cached: response.cached }
+    }
   }
 
   async nextLogits(ids: number[]): Promise<Float32Array> {
-    const response = await this.request({ type: 'run', requestId: this.nextId++, ids, wantAttention: false })
-    if (response.type !== 'result') throw new Error('Unexpected answer from the model worker.')
+    const response = await this.request({ type: 'run', requestId: this.nextId++, ids })
+    if (response.type !== 'logits') throw new Error('Unexpected answer from the model worker.')
     return response.logits
   }
 
   attention?: (ids: number[]) => Promise<AttentionData> = async (ids) => {
-    const response = await this.request({ type: 'run', requestId: this.nextId++, ids, wantAttention: true })
-    if (response.type !== 'result' || !response.attention) throw new Error('This model did not return attention.')
+    const response = await this.request({ type: 'attention', requestId: this.nextId++, ids })
+    if (response.type !== 'attention') throw new Error('This model did not return attention.')
     return response.attention
   }
 
   dispose(): void {
     this.worker?.terminate()
     this.worker = null
+    // whoever is still waiting hears about it, like a download that was stopped
+    for (const entry of this.pending.values()) entry.reject(new Error('The model was closed.'))
     this.pending.clear()
     this.info = null
   }

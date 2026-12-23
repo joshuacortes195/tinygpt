@@ -1,26 +1,16 @@
-import type { Backend, ModelFile, Precision } from '../lib/types'
+import type { LoadOptions } from '../lib/plan'
+import type { AttentionData, Backend, ModelConfig, Precision } from '../lib/types'
 
 // messages the page sends to the worker
 export type WorkerRequest =
-  | {
-      type: 'load'
-      requestId: number
-      modelUrl: string
-      files: { fp32?: ModelFile; int8?: ModelFile }
-      // optional overrides, used for benchmarking one backend against another
-      forceBackend?: 'webgpu' | 'wasm'
-      forcePrecision?: 'fp32' | 'int8'
-    }
-  | { type: 'run'; requestId: number; ids: number[]; wantAttention: boolean }
+  | { type: 'load'; requestId: number; modelUrl: string; config: ModelConfig; options: LoadOptions }
+  | { type: 'run'; requestId: number; ids: number[] }
+  | { type: 'attention'; requestId: number; ids: number[] }
 
 // messages the worker sends back
 export type WorkerResponse =
   | { type: 'progress'; requestId: number; stage: 'download' | 'start'; loaded: number; total: number }
-  | { type: 'loaded'; requestId: number; backend: Backend; precision: Precision }
-  | {
-      type: 'result'
-      requestId: number
-      logits: Float32Array
-      attention?: { layers: number; heads: number; size: number; data: Float32Array }
-    }
+  | { type: 'loaded'; requestId: number; backend: Backend; precision: Precision; cached: boolean }
+  | { type: 'logits'; requestId: number; logits: Float32Array }
+  | { type: 'attention'; requestId: number; attention: AttentionData }
   | { type: 'error'; requestId: number; message: string }

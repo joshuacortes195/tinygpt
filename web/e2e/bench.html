@@ -1,0 +1,90 @@
+<!doctype html>
+<title>bench</title>
+<!-- not part of the site, bench.mjs and save-example.mjs open this to run the real worker without the page around it -->
+<script type="module">
+  import { generate } from '../src/generator/generate'
+  import { OnnxGenerator } from '../src/generator/onnx'
+  import { preparePrompt, startSettings } from '../src/lib/recipePrompt'
+  import { argmax } from '../src/lib/sampling'
+  import { BPETokenizer } from '../src/tokenizer/tokenizer'
+
+  const json = (url) => fetch(url).then((r) => r.json())
+  let config, tokenizer, base
+  const open = {}
+
+  // starts one setup, old is the file without a cache
+  window.openModel = async (model, name, options) => {
+    base = new URL(`/models/${model}/`, location.href).href
+    config = await json(`${base}config.json`)
+    tokenizer = new BPETokenizer(await json(`${base}tokenizer.json`))
+    open[name] = new OnnxGenerator(base, config, options)
+    await open[name].load()
+    return open[name].info
+  }
+  window.encode = (text) => tokenizer.encode(text)
+  window.blockSize = () => config.block_size
+
+  // always takes the top guess, or follows a fixed text, and times every step
+  window.write = async (name, prompt, steps, follow) => {
+    const ids = [...prompt]
+    const ms = []
+    for (let i = 0; i < steps; i++) {
+      const start = performance.now()
+      const logits = await open[name].nextLogits(ids.slice(-config.block_size))
+      ms.push(performance.now() - start)
+      ids.push(follow ? follow[ids.length] : argmax(logits))
+    }
+    return { ids, ms }
+  }
+
+  // steps two setups side by side. fresh makes b forget its cache first, so it does a full pass every time
+  window.compare = async (a, b, prompt, steps, fresh) => {
+    const ids = [...prompt]
+    let same = 0
+    let gap = 0
+    for (let i = 0; i < steps; i++) {
+      const seen = ids.slice(-config.block_size)
+      const x = await open[a].nextLogits(seen)
+      if (fresh) await open[b].nextLogits([ids[0] + 1])
+      const y = await open[b].nextLogits(seen)
+      for (let j = 0; j < x.length; j++) gap = Math.max(gap, Math.abs(x[j] - y[j]))
+      if (argmax(x) === argmax(y)) same++
+      ids.push(argmax(y))
+    }
+    return { same, steps, gap }
+  }
+
+  // the biggest difference between two sets of attention maps
+  window.compareAttention = async (a, b, ids) => {
+    const [x, y] = [await open[a].attention(ids), await open[b].attention(ids)]
+    return x.data.reduce((most, v, i) => Math.max(most, Math.abs(v - y.data[i])), 0)
+  }
+  // one real run with the site's own prompt and settings, in the shape lib/saved.ts reads
+  window.record = async (name, entry, text) => {
+    const prompt = preparePrompt(text, entry)
+    const ids = tokenizer.encode(prompt)
+    const tokens = []
+    const round = (p) => Number(p.toPrecision(4))
+    const stats = await generate({
+      generator: open[name],
+      tokenizer,
+      prompt,
+      settings: startSettings(entry),
+      blockSize: config.block_size,
+      onToken: (t) => tokens.push([t.id, round(t.prob), t.top.flatMap((c) => [c.id, round(c.prob)])]),
+    })
+    const all = [...ids, ...tokens.map((t) => t[0])]
+    const { layers, heads, size, data } = await open[name].attention(all)
+    // lower triangle only, one byte per weight, each row scaled so its strongest token is 255
+    const bytes = []
+    for (let grid = 0; grid < layers * heads; grid++) {
+      for (let row = 0; row < size; row++) {
+        const weights = data.subarray((grid * size + row) * size, (grid * size + row) * size + row + 1)
+        const most = weights.reduce((a, b) => Math.max(a, b), 0)
+        for (const w of weights) bytes.push(Math.round((w / most) * 255))
+      }
+    }
+    return { prompt: ids, tokens, layers, heads, bytes, stopped: stats.stopped, text: tokenizer.decode(all) }
+  }
+  window.ready = true
+</script>

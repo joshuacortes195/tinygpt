@@ -138,7 +138,8 @@ def train(cfg, resume=False, stop_at=None, quiet=False):
     model = GPT(model_cfg).to(device)
     optimizer = model.configure_optimizer(t["weight_decay"], t["lr"], (t["beta1"], t["beta2"]))
     # mixed precision only on cuda
-    scaler = torch.amp.GradScaler("cuda", enabled=use_amp)
+    # torch before 2.3 (the last one for intel macs) keeps the scaler under torch.cuda
+    scaler = torch.amp.GradScaler("cuda", enabled=use_amp) if hasattr(torch.amp, "GradScaler") else torch.cuda.amp.GradScaler(enabled=use_amp)
     # its own generator for picking batches so resume lands on the same data
     batch_gen = torch.Generator().manual_seed(t["seed"])
 

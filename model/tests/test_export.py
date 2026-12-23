@@ -1,10 +1,21 @@
+import hashlib
 import json
 
 import numpy as np
 import pytest
 import torch
 
-from tinygpt.export import add_to_manifest, check_parity, downsample_metrics, export_fp32, export_int8
+from tinygpt.export import (
+    add_to_manifest,
+    cache_names,
+    check_parity,
+    check_texts,
+    downsample_metrics,
+    export_cached_files,
+    export_fp32,
+    export_int8,
+    model_from_onnx,
+)
 from tinygpt.model import GPT, GPTConfig
 
 ort = pytest.importorskip("onnxruntime")
@@ -73,7 +84,7 @@ def test_split_file(tmp_path):
 
     small = tmp_path / "small.onnx"
     small.write_bytes(b"x" * 100)
-    assert split_file(small, part_bytes=1000) == {"file": "small.onnx", "bytes": 100}
+    assert split_file(small, part_bytes=1000) == {"file": "small.onnx", "bytes": 100, "sha256": hashlib.sha256(b"x" * 100).hexdigest()}
 
     big = tmp_path / "big.onnx"
     payload = bytes(range(256)) * 10
@@ -82,3 +93,52 @@ def test_split_file(tmp_path):
     assert info["bytes"] == len(payload) and len(info["parts"]) == 3
     assert not big.exists()
     assert b"".join((tmp_path / p).read_bytes() for p in info["parts"]) == payload
+
+
+# token by token with the cache has to match pytorch's full pass, attention included
+def test_cached_export_matches_pytorch(exported, tmp_path):
+    model, _ = exported
+    info = export_cached_files(model, tmp_path)
+    parity = info["cached_parity"]
+    assert parity["fp32_max_logit_diff"] < 1e-4
+    assert parity["fp32_max_attention_diff"] < 1e-4
+    assert parity["fp32_top1_agreement"] == 1.0
+    # rounding is the same with and without the cache, so int8 agrees with itself
+    assert parity["int8_cache_max_logit_diff"] < 0.05
+    # 4 texts, each fed as an 8 token prompt and then one token at a time to the end of the window
+    assert parity["steps"] == 4 * (16 - 8 + 1)
+    assert info["cached_files"]["fp32"]["bytes"] == (tmp_path / "model.kv.onnx").stat().st_size
+
+
+# the shapes the site relies on, for an empty cache and for a growing one
+def test_cached_export_shapes(exported, tmp_path):
+    model, _ = exported
+    export_cached_files(model, tmp_path)
+    session = ort.InferenceSession(str(tmp_path / "model.kv.onnx"), providers=["CPUExecutionProvider"])
+    past, present, attention = cache_names(2)
+    assert [i.name for i in session.get_inputs()] == ["input_ids", *past]
+    assert [o.name for o in session.get_outputs()] == ["logits", *present, *attention]
+    for saved, new in ((0, 5), (5, 1), (3, 4), (15, 1)):
+        feeds = {name: np.zeros((1, 2, saved, 16), dtype=np.float32) for name in past}
+        out = session.run(None, {"input_ids": np.zeros((1, new), dtype=np.int64), **feeds})
+        assert out[0].shape == (1, 64)
+        assert all(o.shape == (1, 2, saved + new, 16) for o in out[1:5])
+        assert all(o.shape == (1, 2, new, saved + new) for o in out[5:])
+
+
+# the published file is enough to get every weight back, down to the last bit
+def test_weights_come_back_from_onnx(exported):
+    model, out = exported
+    copy = model_from_onnx(out / "model.onnx", model.config)
+    for name, weight in model.state_dict().items():
+        assert torch.equal(weight, copy.state_dict()[name]), name
+
+
+# real text is used when there is some, and every text fills the window exactly
+def test_check_texts():
+    from tinygpt.model import GPT, GPTConfig
+
+    model = GPT(GPTConfig(vocab_size=64, block_size=16, n_layer=1, n_head=2, n_embd=32)).eval()
+    samples = np.arange(1000, dtype=np.uint16)
+    assert all(t == list(range(t[0], t[0] + 16)) for t in check_texts(model, samples))
+    assert [len(t) for t in check_texts(model)] == [16] * 4

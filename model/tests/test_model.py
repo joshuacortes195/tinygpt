@@ -100,3 +100,54 @@ def test_sampling_filters():
     # a tiny top-p keeps just the best token
     picks = {sample_next(logits, 1.0, top_p=0.1, generator=g).item() for _ in range(50)}
     assert picks == {0}
+
+
+# the cache is only a shortcut: same tokens, same scores, also after the text outgrows the window
+def test_cache_gives_the_same_text():
+    model = tiny_model().eval()
+    x = torch.randint(0, 64, (2, 5))
+    plain = model.generate(x, 40, temperature=0, use_cache=False)
+    cached = model.generate(x, 40, temperature=0, use_cache=True)
+    assert cached.shape == (2, 45)
+    assert torch.equal(plain, cached)
+
+
+# any way of cutting the text into steps has to end on the same scores
+def test_cached_steps_match_the_full_pass():
+    model = tiny_model().eval()
+    x = torch.randint(0, 64, (1, 16))
+    full, _, _ = model(x)
+    for sizes in ([1] * 16, [10, 1, 1, 1, 1, 1, 1], [3, 5, 8]):
+        past, end = None, 0
+        for size in sizes:
+            logits, past = model.next_logits(x[:, end : end + size], past)
+            end += size
+            assert torch.allclose(logits, full[:, end - 1], atol=1e-5)
+            # one saved key and value per token so far
+            assert past[0][0].shape == (1, 2, end, 16)
+
+
+# with the cache each step really only runs the newest token, until the window is full
+def test_cache_only_runs_new_tokens():
+    model = tiny_model().eval()
+    lengths = []
+    original = model.next_logits
+
+    def spy(idx, past=None):
+        lengths.append(idx.size(1))
+        return original(idx, past)
+
+    model.next_logits = spy
+    model.generate(torch.randint(0, 64, (1, 10)), 10, temperature=0)
+    # prompt, one at a time up to 16, then the whole sliding window every step
+    assert lengths == [10] + [1] * 6 + [16] * 3
+
+
+def test_cache_refuses_to_outgrow_the_window():
+    model = tiny_model().eval()
+    _, past = model.next_logits(torch.randint(0, 64, (1, 16)))
+    try:
+        model.next_logits(torch.randint(0, 64, (1, 1)), past)
+    except AssertionError:
+        return
+    raise AssertionError("a 17th token went through a 16 token window")

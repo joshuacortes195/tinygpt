@@ -14,6 +14,11 @@ export function formatBytes(n: number | null | undefined): string {
   return `${Math.max(1, Math.round(n / 1e3))} KB`
 }
 
+// 109954689 -> "110 MB", whole numbers so a download label stays short
+export function formatMegabytes(n: number): string {
+  return `${Math.round(n / 1e6)} MB`
+}
+
 // 9930 seconds -> "2h 45m"
 export function formatDuration(seconds: number | null | undefined): string {
   if (seconds === null || seconds === undefined) return 'n/a'

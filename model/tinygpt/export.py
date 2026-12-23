@@ -1,3 +1,5 @@
+import hashlib
+import inspect
 import json
 import shutil
 from pathlib import Path
@@ -5,6 +7,8 @@ from pathlib import Path
 import numpy as np
 import torch
 import torch.nn as nn
+
+from .model import GPT
 
 
 # what the browser calls: token ids in, scores for the next token and the attention maps out
@@ -14,12 +18,74 @@ class ExportWrapper(nn.Module):
         self.model = model
 
     def forward(self, input_ids):
-        x, attn = self.model.hidden(input_ids, return_attn=True)
+        x, attns, _ = self.model.hidden(input_ids, return_attn=True)
         # only the last position matters for picking the next token
         last = x[:, -1, :]
-        # multiply by the embedding table directly so the file stores the tied weights once
-        logits = (self.model.wte.weight @ last.transpose(0, 1)).transpose(0, 1)
-        return logits, attn
+        return tied_logits(self.model, last), torch.stack(attns, dim=1)
+
+
+# multiply by the embedding table directly so the file stores the tied weights once
+def tied_logits(model, last):
+    return (model.wte.weight @ last.transpose(0, 1)).transpose(0, 1)
+
+
+# the kv cache version: also takes the saved keys and values, and hands back the longer ones
+# with an empty cache it does a full pass, so this one file covers the prompt, the steps and the attention view
+class CachedExportWrapper(nn.Module):
+    def __init__(self, model):
+        super().__init__()
+        self.model = model
+
+    def forward(self, input_ids, *flat_past):
+        # keys and values arrive as one flat list, pair them up per layer
+        past = [(flat_past[i], flat_past[i + 1]) for i in range(0, len(flat_past), 2)]
+        x, attns, present = self.model.hidden(input_ids, return_attn=True, past=past)
+        # attention goes out one layer at a time straight from the softmax, stacking it would cost a step extra work
+        return (tied_logits(self.model, x[:, -1, :]), *[t for kv in present for t in kv], *attns)
+
+
+# the names the site uses to wire each step's output into the next step's input
+def cache_names(n_layer):
+    past = [f"past_{kind}_{i}" for i in range(n_layer) for kind in ("key", "value")]
+    present = [name.replace("past", "present") for name in past]
+    attention = [f"attention_{i}" for i in range(n_layer)]
+    return past, present, attention
+
+
+# reads the trained weights back out of a plain fp32 export, bit for bit
+# handy when the checkpoint is on another machine, the published file holds every weight anyway
+def model_from_onnx(path, config):
+    import onnx
+    from onnx import numpy_helper
+
+    graph = onnx.load(str(path)).graph
+    stored = {init.name: init for init in graph.initializer}
+    # identical weights (like biases that are still zero) are stored once and pointed at by the others
+    for node in graph.node:
+        if node.op_type == "Identity" and node.input[0] in stored:
+            stored[node.output[0]] = stored[node.input[0]]
+    weights = {}
+    # embeddings, layernorms and biases kept their pytorch names
+    for name, init in stored.items():
+        if name.startswith("model."):
+            weights[name.removeprefix("model.")] = numpy_helper.to_array(init)
+    # linear weights got renamed and flipped, but the node that uses them still says which layer it is
+    for node in graph.node:
+        if node.op_type == "MatMul" and node.input[1] in stored and node.output[0].startswith("/blocks."):
+            layer = node.output[0].strip("/").replace("/MatMul_output_0", "").replace("/", ".")
+            weights[f"{layer}.weight"] = numpy_helper.to_array(stored[node.input[1]]).T
+    # the output layer is the embedding table
+    weights["head.weight"] = weights["wte.weight"]
+
+    model = GPT(config)
+    # strict, so a missing or extra weight is an error and not a silent random layer
+    model.load_state_dict({k: torch.from_numpy(v.copy()) for k, v in weights.items()}, strict=True)
+    return model.eval()
+
+
+# only the newer torch versions have the dynamo switch, and they need it off
+def _export_flags():
+    return {"dynamo": False} if "dynamo" in inspect.signature(torch.onnx.export).parameters else {}
 
 
 # writes the fp32 onnx file, sequence length stays flexible
@@ -38,7 +104,31 @@ def export_fp32(model, path, opset=17):
             "attention": {0: "batch", 3: "seq", 4: "seq"},
         },
         opset_version=opset,
-        dynamo=False,
+        **_export_flags(),
+    )
+
+
+# writes the fp32 file with the kv cache, both the new tokens and the cache can be any length
+def export_cached_fp32(model, path, opset=17):
+    model = model.cpu().eval()
+    cfg = model.config
+    past_names, present_names, attention_names = cache_names(cfg.n_layer)
+    ids = torch.randint(0, cfg.vocab_size, (1, 3))
+    past = [torch.zeros(1, cfg.n_head, 4, cfg.n_embd // cfg.n_head) for _ in past_names]
+    torch.onnx.export(
+        CachedExportWrapper(model),
+        (ids, *past),
+        str(path),
+        input_names=["input_ids", *past_names],
+        output_names=["logits", *present_names, *attention_names],
+        dynamic_axes={
+            "input_ids": {1: "seq"},
+            **{name: {2: "past"} for name in past_names},
+            **{name: {2: "total"} for name in present_names},
+            **{name: {2: "seq", 3: "total"} for name in attention_names},
+        },
+        opset_version=opset,
+        **_export_flags(),
     )
 
 
@@ -47,6 +137,50 @@ def export_int8(fp32_path, int8_path):
     from onnxruntime.quantization import QuantType, quantize_dynamic
 
     quantize_dynamic(str(fp32_path), str(int8_path), weight_type=QuantType.QUInt8)
+
+
+# int8 for the kv cache file. the normal int8 export measures how big the numbers are on every run, so one new
+# token on its own gets rounded differently than the same token inside the full text, and the cache would change
+# what the model writes. measuring the range once, on real writing, makes every pass round the same way
+def export_cached_int8(fp32_path, int8_path, model, texts):
+    import onnx
+    import onnxruntime as ort
+    from onnx import TensorProto, helper, numpy_helper
+
+    export_int8(fp32_path, int8_path)
+    small = onnx.load(str(int8_path))
+    measured = [n.input[0] for n in small.graph.node if n.op_type == "DynamicQuantizeLinear"]
+
+    # run the fp32 file with those tensors as extra outputs and note the smallest and largest value of each
+    full = onnx.load(str(fp32_path))
+    full.graph.output.extend(helper.make_tensor_value_info(name, TensorProto.FLOAT, None) for name in measured)
+    session = ort.InferenceSession(full.SerializeToString(), providers=["CPUExecutionProvider"])
+    cfg = model.config
+    empty = np.zeros((1, cfg.n_head, 0, cfg.n_embd // cfg.n_head), dtype=np.float32)
+    past = {name: empty for name in cache_names(cfg.n_layer)[0]}
+    # zero always has to be inside the range
+    ranges = {name: [0.0, 0.0] for name in measured}
+    for ids in texts:
+        values = session.run(measured, {"input_ids": np.array([ids], dtype=np.int64), **past})
+        for name, value in zip(measured, values):
+            ranges[name] = [min(ranges[name][0], float(value.min())), max(ranges[name][1], float(value.max()))]
+
+    # swap each measure-every-time node for one with the numbers filled in
+    nodes = []
+    for node in small.graph.node:
+        if node.op_type != "DynamicQuantizeLinear":
+            nodes.append(node)
+            continue
+        out, scale_name, zero_name = node.output
+        low, high = ranges[node.input[0]]
+        scale = np.float32((high - low) / 255 or 1.0)
+        zero = np.uint8(np.clip(round(-low / float(scale)), 0, 255))
+        small.graph.initializer.append(numpy_helper.from_array(np.array(scale), scale_name))
+        small.graph.initializer.append(numpy_helper.from_array(np.array(zero), zero_name))
+        nodes.append(helper.make_node("QuantizeLinear", [node.input[0], scale_name, zero_name], [out], name=f"{node.name}_fixed"))
+    del small.graph.node[:]
+    small.graph.node.extend(nodes)
+    onnx.save(small, str(int8_path))
 
 
 def _session(path):
@@ -95,12 +229,94 @@ def check_parity(model, fp32_path, int8_path=None, samples=None, n=20, seed=0):
     return report
 
 
+# feeds texts to the cached file one token at a time and compares every step with pytorch's normal full pass
+# texts should be real writing, random ids make the top guesses near ties
+def check_cached_parity(model, fp32_path, int8_path, texts, prompt_tokens=8):
+    model = model.cpu().eval()
+    cfg = model.config
+    past_names, present_names, attention_names = cache_names(cfg.n_layer)
+    empty = np.zeros((1, cfg.n_head, 0, cfg.n_embd // cfg.n_head), dtype=np.float32)
+    # [largest logit difference, steps with the same top token]
+    totals = {"fp32": [0.0, 0], "int8": [0.0, 0], "int8_self": [0.0, 0]}
+    max_attn_diff, steps = 0.0, 0
+
+    # what pytorch says at every position, worked out in one pass without the cache
+    wants = []
+    for ids in texts:
+        with torch.no_grad():
+            logits, _, attn = model(torch.tensor([ids]), return_attn=True)
+        wants.append((logits[0].numpy(), attn[0].numpy()))
+
+    for precision, path in (("fp32", fp32_path), ("int8", int8_path)):
+        session = _session(path)
+        for ids, (want, want_attn) in zip(texts, wants):
+            past, fed = [empty] * len(past_names), 0
+            # the prompt goes in together, then one token per step up to a full window
+            for end in range(prompt_tokens, len(ids) + 1):
+                feeds = {"input_ids": np.array([ids[fed:end]], dtype=np.int64), **dict(zip(past_names, past))}
+                out = session.run(["logits", *present_names, *attention_names], feeds)
+                logits, past, attns = out[0][0], out[1 : 1 + len(past_names)], out[1 + len(past_names) :]
+                totals[precision][0] = max(totals[precision][0], float(np.abs(logits - want[end - 1]).max()))
+                totals[precision][1] += int(logits.argmax() == want[end - 1].argmax())
+                if precision == "int8":
+                    # int8 is never exactly pytorch, but with and without the cache it has to agree with itself
+                    whole = {"input_ids": np.array([ids[:end]], dtype=np.int64), **{name: empty for name in past_names}}
+                    alone = session.run(["logits"], whole)[0][0]
+                    totals["int8_self"][0] = max(totals["int8_self"][0], float(np.abs(logits - alone).max()))
+                    totals["int8_self"][1] += int(logits.argmax() == alone.argmax())
+                if precision == "fp32":
+                    steps += 1
+                    # the new rows have to match the same rows of the full attention grid
+                    rows = np.stack([a[0] for a in attns])
+                    max_attn_diff = max(max_attn_diff, float(np.abs(rows - want_attn[:, :, fed:end, :end]).max()))
+                fed = end
+    return {
+        "steps": steps,
+        "fp32_max_logit_diff": totals["fp32"][0],
+        "fp32_top1_agreement": totals["fp32"][1] / steps,
+        "fp32_max_attention_diff": max_attn_diff,
+        "int8_max_logit_diff": totals["int8"][0],
+        "int8_top1_agreement": totals["int8"][1] / steps,
+        # the int8 file with the cache against the same file without it
+        "int8_cache_max_logit_diff": totals["int8_self"][0],
+        "int8_cache_top1_agreement": totals["int8_self"][1] / steps,
+    }
+
+
+# texts to check with: real validation text when there is some, otherwise whatever the model writes itself
+def check_texts(model, samples=None, n=4, seed=0):
+    size = model.config.block_size
+    if samples is not None and len(samples) > size:
+        rng = np.random.default_rng(seed)
+        starts = rng.integers(0, len(samples) - size, size=n)
+        return [np.asarray(samples[s : s + size], dtype=np.int64).tolist() for s in starts]
+    g = torch.Generator().manual_seed(seed)
+    start = torch.randint(0, model.config.vocab_size, (n, 1), generator=g)
+    return model.generate(start, size - 1, temperature=0.8, top_k=50, generator=g).tolist()
+
+
+# makes the two kv cache files in a model folder, checks them, and returns what config.json needs to know
+def export_cached_files(model, out_dir, samples=None):
+    out_dir = Path(out_dir)
+    # new names, so a browser can never mix them up with the older files it has saved
+    fp32_path, int8_path = out_dir / "model.kv.onnx", out_dir / "model.kv.int8.onnx"
+    export_cached_fp32(model, fp32_path)
+    # different texts for measuring and for checking, or the check would be too easy
+    export_cached_int8(fp32_path, int8_path, model, check_texts(model, samples, n=16, seed=1))
+    parity = check_cached_parity(model, fp32_path, int8_path, check_texts(model, samples))
+    # fp32 has to be the same model or nothing gets published
+    assert parity["fp32_max_logit_diff"] < 1e-3 and parity["fp32_top1_agreement"] == 1.0, f"cached export does not match pytorch: {parity}"
+    return {"cached_files": {"fp32": split_file(fp32_path), "int8": split_file(int8_path)}, "cached_parity": parity}
+
+
 # github refuses files over 100 MB, so big files get cut into parts the site glues back together
 def split_file(path, part_bytes=45_000_000):
     path = Path(path)
     size = path.stat().st_size
+    # the site checks this after downloading
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
     if size <= part_bytes:
-        return {"file": path.name, "bytes": size}
+        return {"file": path.name, "bytes": size, "sha256": digest}
     parts = []
     with open(path, "rb") as f:
         while True:
@@ -112,7 +328,7 @@ def split_file(path, part_bytes=45_000_000):
             parts.append(name)
     # the whole file is not needed once the parts exist
     path.unlink()
-    return {"parts": parts, "bytes": size}
+    return {"parts": parts, "bytes": size, "sha256": digest}
 
 
 # shrinks metrics.jsonl down to something a chart can load fast
@@ -167,6 +383,8 @@ def export_model_folder(model, ckpt, tokenizer_path, metrics_path, out_dir, name
         "has_attention": True,
         "files": {"fp32": split_file(fp32_path), "int8": split_file(int8_path)},
         "parity": parity,
+        # the version with the kv cache, the site prefers it and keeps the plain files as a fallback
+        **export_cached_files(model, out_dir, samples),
     }
     (out_dir / "config.json").write_text(json.dumps(config, indent=2), encoding="utf-8")
     return config

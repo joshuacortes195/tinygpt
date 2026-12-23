@@ -28,5 +28,27 @@
     "inputs": 20,
     "int8_top1_agreement": 1.0,
     "int8_max_logit_diff": 0.615890383720398
+  },
+  "cached_files": {
+    "fp32": {
+      "file": "model.kv.onnx",
+      "bytes": 2978496,
+      "sha256": "c0fd932491da583654a56f8047f73f7ee0c71bc553bec5540a6d336be088a085"
+    },
+    "int8": {
+      "file": "model.kv.int8.onnx",
+      "bytes": 814123,
+      "sha256": "0063d3004237c0f6b215224ab3a833089662b1f849ffcaaa7c126f61788048f9"
+    }
+  },
+  "cached_parity": {
+    "steps": 228,
+    "fp32_max_logit_diff": 1.71661376953125e-05,
+    "fp32_top1_agreement": 1.0,
+    "fp32_max_attention_diff": 1.8775463104248047e-06,
+    "int8_max_logit_diff": 0.9563469886779785,
+    "int8_top1_agreement": 0.9517543859649122,
+    "int8_cache_max_logit_diff": 0.0,
+    "int8_cache_top1_agreement": 1.0
   }
 }

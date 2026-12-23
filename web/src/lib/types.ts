@@ -9,6 +9,8 @@ export interface ManifestEntry {
   examples?: string[]
   // how the text view lays the writing out, plain paragraphs when missing
   format?: 'recipe'
+  // a saved run from this model, shown before anything big is downloaded
+  saved_run?: string
 }
 
 // an optional bigger model that runs through transformers.js and only loads when asked
@@ -30,6 +32,8 @@ export interface ModelFile {
   file?: string
   parts?: string[]
   bytes: number
+  // checksum of the whole file, older exports don't have one
+  sha256?: string
 }
 
 // config.json inside each model folder
@@ -48,7 +52,10 @@ export interface ModelConfig {
   final_val_loss: number | null
   has_attention: boolean
   files: { fp32?: ModelFile; int8?: ModelFile }
+  // the same model with a kv cache, missing on older exports
+  cached_files?: { fp32?: ModelFile; int8?: ModelFile }
   parity?: Record<string, number>
+  cached_parity?: Record<string, number>
 }
 
 // metrics.json inside each model folder

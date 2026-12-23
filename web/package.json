@@ -10,7 +10,9 @@
     "preview": "vite preview",
     "test": "vitest run",
     "deploy": "npm run build && gh-pages -d dist --nojekyll -m \"Deploy site\"",
-    "e2e": "node e2e/smoke.mjs"
+    "typecheck": "tsc -b",
+    "e2e": "node e2e/smoke.mjs",
+    "bench": "node e2e/bench.mjs"
   },
   "dependencies": {
     "@fontsource-variable/geist": "^5.3.0",
