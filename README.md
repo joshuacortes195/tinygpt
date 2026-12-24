@@ -57,10 +57,10 @@ Tokens per second for the 27M model in Chrome on my laptop, a 2018 MacBook Pro w
 
 | | WebGPU before | WebGPU now | WebAssembly before | WebAssembly now |
 | --- | --- | --- | --- | --- |
-| Short text (8 to 48 tokens) | 12.9 (9.4 to 13.1) | 13.9 (11.0 to 15.3) | 22.7 (21.8 to 22.9) | 78.8 (76.0 to 81.3) |
-| Long text (208 to 248 tokens) | 4.9 (4.8 to 5.0) | 13.8 (12.9 to 14.1) | 3.0 (3.0 to 3.0) | 57.8 (55.1 to 59.3) |
-| A whole 200 token recipe | 8.1 (7.7 to 8.2) | 14.4 (12.3 to 14.6) | 6.5 (6.5 to 6.6) | 68.8 (67.8 to 69.9) |
-| Past 256 tokens | 5.8 (4.5 to 5.9) | 5.8 (5.5 to 5.9) | 2.6 (2.5 to 2.7) | 2.6 (2.5 to 2.7) |
+| Short text (8 to 48 tokens) | 12.9 (9.4 to 13.1) | 13.9 (11.0 to 15.3) | 22.8 (22.0 to 23.0) | 77.3 (75.0 to 78.4) |
+| Long text (208 to 248 tokens) | 4.9 (4.8 to 5.0) | 13.8 (12.9 to 14.1) | 3.0 (2.9 to 3.1) | 55.7 (55.2 to 58.6) |
+| A whole 200 token recipe | 8.1 (7.7 to 8.2) | 14.4 (12.3 to 14.6) | 6.6 (6.5 to 6.7) | 66.3 (66.0 to 68.4) |
+| Past 256 tokens | 5.8 (4.5 to 5.9) | 5.8 (5.5 to 5.9) | 2.7 (2.6 to 2.7) | 2.6 (2.5 to 2.6) |
 
 - **It helps most on WebAssembly.** On WebGPU every step has a fixed cost for talking to the graphics card, and the cache can't remove that. On this laptop the CPU is now the faster of the two.
 - **Past 256 tokens nothing changes.** That is the most the model can see. After that the oldest token drops off, every other token moves to a new position, and the saved work is wrong, so it reads the whole window each step like before.
@@ -72,9 +72,9 @@ Tokens per second for the 27M model in Chrome on my laptop, a 2018 MacBook Pro w
 | --- | --- | --- | --- |
 | PyTorch against ONNX with the cache, on the CPU | 996 | all | 0.00006 |
 | Chrome on WebGPU, new file against the old one | 1,059 | all | 0.00005 |
-| Chrome on WebAssembly, 8-bit file with and without its cache | 1,059 | all | 0 |
+| Chrome on WebAssembly, 8-bit file with and without its cache | 1,059 | 1,058 | 0.24 |
 
-The 8-bit file for WebAssembly is a new one, so it can write different text than the old 8-bit file did. Both are rounded copies of the same model. `npm run bench -- parity webgpu` and `parity wasm` run the last two checks again.
+The 8-bit file rounds the numbers inside the model, and once in a long while one sits right on the edge and goes the other way. It is also a new file, so it can write different text than the old 8-bit one did. On 2,992 steps against the full precision model, the old and the new one each picked the same token 2,943 times, and the new one's worst miss was half as big. `npm run bench -- parity webgpu` and `parity wasm` run the last two checks again.
 
 ## Layout
 

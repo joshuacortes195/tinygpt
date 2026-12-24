@@ -139,45 +139,53 @@ def export_int8(fp32_path, int8_path):
     quantize_dynamic(str(fp32_path), str(int8_path), weight_type=QuantType.QUInt8)
 
 
-# int8 for the kv cache file. the normal int8 export measures how big the numbers are on every run, so one new
-# token on its own gets rounded differently than the same token inside the full text, and the cache would change
-# what the model writes. measuring the range once, on real writing, makes every pass round the same way
-def export_cached_int8(fp32_path, int8_path, model, texts):
+# int8 for the kv cache file. the normal int8 export rounds with one range for the whole text, so one new token on
+# its own gets rounded differently than the same token inside the full text, and the cache would change what the
+# model writes. here every token is scaled by its own largest number instead, so it doesn't matter who is next to it
+def export_cached_int8(fp32_path, int8_path):
     import onnx
-    import onnxruntime as ort
-    from onnx import TensorProto, helper, numpy_helper
+    from onnx import helper, numpy_helper
 
     export_int8(fp32_path, int8_path)
     small = onnx.load(str(int8_path))
-    measured = [n.input[0] for n in small.graph.node if n.op_type == "DynamicQuantizeLinear"]
-
-    # run the fp32 file with those tensors as extra outputs and note the smallest and largest value of each
-    full = onnx.load(str(fp32_path))
-    full.graph.output.extend(helper.make_tensor_value_info(name, TensorProto.FLOAT, None) for name in measured)
-    session = ort.InferenceSession(full.SerializeToString(), providers=["CPUExecutionProvider"])
-    cfg = model.config
-    empty = np.zeros((1, cfg.n_head, 0, cfg.n_embd // cfg.n_head), dtype=np.float32)
-    past = {name: empty for name in cache_names(cfg.n_layer)[0]}
-    # zero always has to be inside the range
-    ranges = {name: [0.0, 0.0] for name in measured}
-    for ids in texts:
-        values = session.run(measured, {"input_ids": np.array([ids], dtype=np.int64), **past})
-        for name, value in zip(measured, values):
-            ranges[name] = [min(ranges[name][0], float(value.min())), max(ranges[name][1], float(value.max()))]
-
-    # swap each measure-every-time node for one with the numbers filled in
-    nodes = []
+    small.graph.initializer.extend([
+        numpy_helper.from_array(np.float32(1 / 127), "row_step"),
+        numpy_helper.from_array(np.uint8(128), "row_zero"),
+        # every size a row can be scaled by, in steps of about 9 percent
+        numpy_helper.from_array(np.exp(np.arange(-110, 140) / 12).astype(np.float32), "row_ladder"),
+        numpy_helper.from_array(np.float32(np.inf), "row_never"),
+    ])
+    # follows a tensor to the one multiply that uses it
+    users = {name: node for node in small.graph.node if node.op_type == "Mul" for name in node.input}
+    # the row sizes go back in at the very end of each layer. putting them in the scale looks simpler, but onnx
+    # runtime merges these nodes when it loads the file and quietly expects a single number there
+    resize, nodes = {}, []
     for node in small.graph.node:
-        if node.op_type != "DynamicQuantizeLinear":
-            nodes.append(node)
+        if node.op_type == "DynamicQuantizeLinear":
+            # the rest of the graph keeps using these three names
+            rounded, scale, zero = node.output
+            x, size = node.input[0], f"{rounded}_size"
+            resize[users[users[scale].output[0]].output[0]] = size
+            nodes += [
+                helper.make_node("Abs", [x], [f"{rounded}_abs"]),
+                helper.make_node("ReduceMax", [f"{rounded}_abs"], [f"{rounded}_top"], axes=[-1], keepdims=1),
+                # take the smallest size on the ladder that fits. using the exact size would let its last few digits
+                # through, and those depend on how many tokens ran together, which sometimes flips a rounding
+                helper.make_node("LessOrEqual", [f"{rounded}_top", "row_ladder"], [f"{rounded}_fits"]),
+                helper.make_node("Where", [f"{rounded}_fits", "row_ladder", "row_never"], [f"{rounded}_sizes"]),
+                helper.make_node("ReduceMin", [f"{rounded}_sizes"], [size], axes=[-1], keepdims=1),
+                # every row now fits between -1 and 1, so one fixed step works for all of them
+                helper.make_node("Div", [x, size], [f"{rounded}_unit"]),
+                helper.make_node("QuantizeLinear", [f"{rounded}_unit", "row_step", "row_zero"], [rounded]),
+                helper.make_node("Identity", ["row_step"], [scale]),
+                helper.make_node("Identity", ["row_zero"], [zero]),
+            ]
             continue
-        out, scale_name, zero_name = node.output
-        low, high = ranges[node.input[0]]
-        scale = np.float32((high - low) / 255 or 1.0)
-        zero = np.uint8(np.clip(round(-low / float(scale)), 0, 255))
-        small.graph.initializer.append(numpy_helper.from_array(np.array(scale), scale_name))
-        small.graph.initializer.append(numpy_helper.from_array(np.array(zero), zero_name))
-        nodes.append(helper.make_node("QuantizeLinear", [node.input[0], scale_name, zero_name], [out], name=f"{node.name}_fixed"))
+        nodes.append(node)
+        if node.output[0] in resize:
+            out = node.output[0]
+            node.output[0] = f"{out}_unit"
+            nodes.append(helper.make_node("Mul", [f"{out}_unit", resize[out]], [out]))
     del small.graph.node[:]
     small.graph.node.extend(nodes)
     onnx.save(small, str(int8_path))
@@ -301,8 +309,7 @@ def export_cached_files(model, out_dir, samples=None):
     # new names, so a browser can never mix them up with the older files it has saved
     fp32_path, int8_path = out_dir / "model.kv.onnx", out_dir / "model.kv.int8.onnx"
     export_cached_fp32(model, fp32_path)
-    # different texts for measuring and for checking, or the check would be too easy
-    export_cached_int8(fp32_path, int8_path, model, check_texts(model, samples, n=16, seed=1))
+    export_cached_int8(fp32_path, int8_path)
     parity = check_cached_parity(model, fp32_path, int8_path, check_texts(model, samples))
     # fp32 has to be the same model or nothing gets published
     assert parity["fp32_max_logit_diff"] < 1e-3 and parity["fp32_top1_agreement"] == 1.0, f"cached export does not match pytorch: {parity}"
