@@ -12,6 +12,8 @@ model/data-general/
 model/runs/
 *.pt
 *.bin
+# the attention maps of the saved examples are part of the site
+!web/public/saved/*.bin
 
 # web
 node_modules/
