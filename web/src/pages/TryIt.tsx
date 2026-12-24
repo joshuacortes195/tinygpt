@@ -105,6 +105,8 @@ export function TryIt({ models, selectedId, onSelect }: Props) {
             </div>
             <textarea
               id={promptId}
+              // the entrance lands its title in this box
+              data-entrance-target
               className="field min-h-24 resize-y leading-relaxed"
               value={prompt}
               rows={3}

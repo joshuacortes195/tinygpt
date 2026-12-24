@@ -1,0 +1,103 @@
+/* the layer over the page while the title gets written */
+.entrance {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  overflow: hidden;
+  contain: strict;
+  user-select: none;
+  touch-action: manipulation;
+}
+
+/* the paper behind the words, it fades away to show the page */
+.entrance-paper {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse at 50% 46%, var(--surface), var(--bg) 70%);
+}
+
+/* the room the guesses float in */
+.entrance-room {
+  position: absolute;
+  inset: 0;
+  perspective: 800px;
+  perspective-origin: 50% 46%;
+}
+
+.entrance-world {
+  position: absolute;
+  left: 50%;
+  top: 46%;
+  transform-style: preserve-3d;
+  will-change: transform;
+}
+
+/* one guess, bigger when the model is more sure of it */
+.entrance-guess {
+  position: absolute;
+  opacity: 0;
+  display: grid;
+  justify-items: center;
+  line-height: 1.1;
+  white-space: nowrap;
+  color: var(--text);
+  transition: color 100ms;
+  will-change: transform, opacity;
+}
+
+/* its chance, in small print */
+.entrance-guess small {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+@media (min-width: 40rem) {
+  .entrance-guess small {
+    font-size: 0.9375rem;
+  }
+}
+
+.entrance-guess.is-pick {
+  color: var(--accent);
+}
+
+/* the line being written, it ends up inside the dish box */
+.entrance-line {
+  position: absolute;
+  left: 50%;
+  top: 46%;
+  white-space: pre;
+  line-height: 1.625;
+  color: var(--text);
+  transform-origin: 0 0;
+  will-change: transform;
+}
+
+.entrance-line span {
+  display: inline-block;
+  white-space: pre;
+  transform-origin: 0 0;
+  opacity: 0;
+}
+
+.entrance-note {
+  position: absolute;
+  inset-inline: 1rem;
+  bottom: 9%;
+  text-align: center;
+  font-size: 0.875rem;
+  color: var(--muted);
+  opacity: 0;
+}
+
+/* the box's own text waits for the line to land. it's an animation so it always comes back by itself */
+html[data-entering] [data-entrance-target] {
+  animation: entrance-hold 2.8s step-end;
+}
+
+@keyframes entrance-hold {
+  from {
+    -webkit-text-fill-color: transparent;
+  }
+}
