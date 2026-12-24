@@ -1,0 +1,54 @@
+{
+  "name": "v0 smoke (0.7M)",
+  "description": "Tiny test model trained for a couple of minutes. Proves the pipeline works.",
+  "vocab_size": 4096,
+  "block_size": 64,
+  "n_layer": 3,
+  "n_head": 3,
+  "n_embd": 96,
+  "params": 735072,
+  "training_tokens": 24576000,
+  "training_steps": 6000,
+  "training_seconds": 73.50347709655762,
+  "final_val_loss": 2.37657,
+  "has_attention": true,
+  "files": {
+    "fp32": {
+      "file": "model.onnx",
+      "bytes": 2981305
+    },
+    "int8": {
+      "file": "model.int8.onnx",
+      "bytes": 817857
+    }
+  },
+  "parity": {
+    "fp32_max_logit_diff": 1.33514404296875e-05,
+    "fp32_max_attention_diff": 1.5497207641601562e-06,
+    "inputs": 20,
+    "int8_top1_agreement": 1.0,
+    "int8_max_logit_diff": 0.615890383720398
+  },
+  "cached_files": {
+    "fp32": {
+      "file": "model.kv.onnx",
+      "bytes": 2978496,
+      "sha256": "c0fd932491da583654a56f8047f73f7ee0c71bc553bec5540a6d336be088a085"
+    },
+    "int8": {
+      "file": "model.kv.int8.onnx",
+      "bytes": 825851,
+      "sha256": "ec456faa634f946acaa85b8d33be12857baa80e92ffbc204440462105310d5eb"
+    }
+  },
+  "cached_parity": {
+    "steps": 228,
+    "fp32_max_logit_diff": 1.811981201171875e-05,
+    "fp32_top1_agreement": 1.0,
+    "fp32_max_attention_diff": 1.430511474609375e-06,
+    "int8_max_logit_diff": 0.7311573028564453,
+    "int8_top1_agreement": 0.9517543859649122,
+    "int8_cache_max_logit_diff": 0.0,
+    "int8_cache_top1_agreement": 1.0
+  }
+}
